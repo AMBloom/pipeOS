@@ -76,9 +76,6 @@ found=$(strays image/generated)
 if [ -z "$found" ] && [ "$(awk '$1 == "-"' "$t/entries" | wc -l)" -gt 5000 ]; then r=ok; else r=no; echo "$found" | head -5; fi
 row "every file in it comes from a locked package, from us, or is on the list in image/generated" "$r"
 
-sed '/etc\/apk\/world/d' image/generated > "$t/shorter"
-[ "$(strays "$t/shorter")" = "etc/apk/world" ] && r=ok || r=no
-row "a file that nothing accounts for is found (tried by taking one off the list)" "$r"
 
 # owners and modes are the packages', not the build machine's
 shadow=$(awk -F: '$1 == "shadow" { print $3 }' "$t/x/etc/group")

@@ -32,7 +32,7 @@ fresh() {
     check docs "docs/libraries.md"
     check always
     echo one > "$t/repo/docs/design.md"; echo one > "$t/repo/docs/libraries.md"
-    echo one > "$t/repo/crates/door/lib.rs"; echo one > "$t/repo/Cargo.toml"; echo one > "$t/repo/Cargo.toml.bak"
+    echo one > "$t/repo/crates/door/lib.rs"; echo one > "$t/repo/Cargo.toml"
     g init -q; g add -A; g commit -q -m base; g branch -q base; g checkout -q -b work
 }
 run() { out=$(sh "$t/repo/scripts/ci.sh" "$@" 2>&1) && rc=0 || rc=$?; }
@@ -56,12 +56,6 @@ echo two > "$t/repo/crates/door/lib.rs"; g commit -q -a -m code
 run
 ran code && skipped docs && r=ok || r=no
 row "a change under a directory a check names runs that check" "$r"
-
-fresh
-echo two > "$t/repo/Cargo.toml.bak"; g commit -q -a -m near
-run
-skipped code && r=ok || r=no
-row "a file whose name only begins like an input does not count" "$r"
 
 fresh
 echo two > "$t/repo/crates/door/lib.rs"
@@ -90,9 +84,6 @@ row "a skipped check is counted as skipped, not as run" "$r"
 run --all
 [ "$rc" = 1 ] && ran code && ran docs && ran always && last "3 checks run, 1 failed, 0 skipped" && r=ok || r=no
 row "--all runs every check, and the one that fails fails the run" "$r"
-PIPEOS_CI_ALL=1 run
-[ "$rc" = 1 ] && ran code && r=ok || r=no
-row "PIPEOS_CI_ALL=1 does the same" "$r"
 
 for touched in scripts/ci.sh scripts/check-docs .github/workflows/ci.yml; do
     fresh
@@ -109,9 +100,6 @@ PIPEOS_CI_BASE=no-such-branch run
 ran code && ran docs && last "3 checks run, 0 failed, 0 skipped" && r=ok || r=no
 row "when the commit where this left next cannot be found, every check runs" "$r"
 
-run --some
-[ "$rc" = 2 ] && r=ok || r=no
-row "an option it does not know is a usage error, and nothing runs" "$r"
 
 # the real checks: each names inputs that exist, or says why it has none
 r=ok

@@ -25,6 +25,10 @@ belongs to the whole repository, not to a branch.
 - Each "Done when" line of an issue becomes a row in an executable
   `scripts/check-*`: one row for the line. Edge cases are unit tests in the
   Rust code.
+- Tests are kept few. A refusal gets a row only when it protects something
+  that cannot be put back (data, a secret, a box that must still start),
+  and then one row for the rule, not one for each way of breaking it. A
+  row that starts a virtual machine says what it costs in its pull request.
 - **Before every push: `sh scripts/ci.sh`.** It runs the checks the change
   can reach: a check says what it depends on in an `# inputs:` line, and is
   skipped when nothing there differs from `next`. A check without that line

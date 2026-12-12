@@ -1,0 +1,24 @@
+#!/bin/sh
+# Run a command as root, for the steps that give files their real owners:
+# directly when this is root already, as root inside a user namespace
+# (needs newuidmap), or through sudo.
+#
+#   scripts/as-root DIR COMMAND [ARGUMENT...]
+#
+# DIR is a directory the command writes in. A user namespace is used only
+# if, inside it, a file there can be given another owner: some systems let
+# the namespace be made and then allow nothing in it.
+set -eu
+[ $# -ge 2 ] || { echo "usage: scripts/as-root DIR COMMAND [ARGUMENT...]" >&2; exit 2; }
+dir=$1; shift
+userns_works() {
+    # shellcheck disable=SC2016  # $1 is for the inner shell
+    unshare --map-auto --map-root-user sh -c \
+        'f=$1/owner-probe && : > "$f" && chown 1:1 "$f" && rm -f "$f"' sh "$dir" 2>/dev/null
+}
+if [ "$(id -u)" = 0 ]; then exec "$@"
+elif userns_works; then exec unshare --map-auto --map-root-user "$@"
+elif sudo -n true 2>/dev/null; then exec sudo -n "$@"
+fi
+echo "as-root: this step needs root: run as root, install newuidmap (package uidmap), or allow sudo" >&2
+exit 1
