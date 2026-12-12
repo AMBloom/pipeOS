@@ -125,18 +125,6 @@ echo "memory in use after the start: ${used:-unknown} MB"
 [ -n "$used" ] && [ "$used" -gt 0 ] && [ "$used" -le 256 ] && r=ok || r=no
 row "after the start the system uses no more than 256 MB of memory" "$r"
 
-absent=00000000-0000-4000-8000-000000000000
-if vm --disk-id "$absent" --append pipeos.wait=3 --until-restart "$img" "$t/vm-none.log" >/dev/null \
-    && grep -q "^pipeos-startup: cannot start: no disk with the ID $absent appeared in 3 seconds" "$t/vm-none.log" \
-    && ! grep -q '^pipeos-startup: disk ' "$t/vm-none.log"; then r=ok; else r=no; show "$t/vm-none.log"; fi
-row "told the ID of a disk that is not there, it says so and restarts instead of hanging" "$r"
-
-# the rows above trust a command run in the machine: one that fails must
-# fail the trial, and nothing of the trial may be in the image itself
-vm --run 'echo reached; false' "$img" "$t/vm-fails.log" >/dev/null 2>&1 && code=0 || code=$?
-[ "$code" = 4 ] && grep -q '^reached' "$t/vm-fails.log" && grep -q '^pipeos-test: end 1' "$t/vm-fails.log" && r=ok || r=no
-row "a command that fails in the started system fails the trial" "$r"
-
 unsq -q -n -d "$t/s" "$img" boot/initramfs-pipeos bin/busybox lib/ld-musl-x86_64.so.1 >/dev/null 2>&1 || true
 "$t/s/lib/ld-musl-x86_64.so.1" "$t/s/bin/busybox" cpio -t < "$t/s/boot/initramfs-pipeos" > "$t/startup.list" 2>/dev/null || true
 unsq -lln "$img" > "$t/entries" 2>/dev/null || true

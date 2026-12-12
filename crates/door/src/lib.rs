@@ -312,23 +312,20 @@ mod tests {
     }
 
     #[test]
-    fn a_request_not_on_the_list_is_not_a_request() {
-        assert!(matches!(
-            parse_request(br#"{"request":"run","command":"id"}"#),
-            Err(DoorError::Malformed(_))
-        ));
+    fn only_a_request_on_the_list_with_its_own_fields_is_a_request() {
+        for not_one in [
+            &br#"{"request":"run","command":"id"}"#[..],
+            br#"{"request":"version","as":"root"}"#,
+        ] {
+            assert!(matches!(parse_request(not_one), Err(DoorError::Malformed(_))));
+        }
     }
 
     #[test]
-    fn an_extra_field_is_refused() {
-        assert!(matches!(
-            parse_request(br#"{"request":"version","as":"root"}"#),
-            Err(DoorError::Malformed(_))
-        ));
-    }
-
-    #[test]
-    fn a_line_over_the_limit_is_refused_unparsed() {
+    fn a_line_is_read_up_to_the_limit_and_refused_unparsed_over_it() {
+        let mut exact = vec![b'a'; MAX_FRAME - 1];
+        exact.push(b'\n');
+        assert_eq!(read_frame(exact.as_slice()).unwrap().len(), MAX_FRAME - 1);
         let long = vec![b'a'; MAX_FRAME * 2];
         assert!(matches!(read_frame(long.as_slice()), Err(DoorError::TooLong)));
     }
@@ -340,13 +337,6 @@ mod tests {
             Err(DoorError::Closed)
         ));
         assert!(matches!(read_frame(&b""[..]), Err(DoorError::Closed)));
-    }
-
-    #[test]
-    fn a_line_of_exactly_the_limit_is_read() {
-        let mut exact = vec![b'a'; MAX_FRAME - 1];
-        exact.push(b'\n');
-        assert_eq!(read_frame(exact.as_slice()).unwrap().len(), MAX_FRAME - 1);
     }
 
     #[test]

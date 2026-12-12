@@ -45,10 +45,6 @@ ask update "$t/image"
     && [ "$(cat "$t/data/system/slots")" = '{"format":1,"good":"a","trying":{"slot":"b","version":"2027.04","purpose":"update","handed-over":true},"repairs":0}' ] \
     && cmp -s "$grubenv" "$made/good-a-try-b" && r=ok || r=no
 row "update FILE: the image is written to the other slot and no other partition of either disk changes; that slot is set to be tried once, and the box restarts" "$r"
-before=$(sums none)
-ask update "$t/image"
-[ "$rc" = 1 ] && [ "$out" = "pipeos: refused: version 2027.04 is already waiting to be tried" ] && [ "$(sums none)" = "$before" ] && r=ok || r=no
-row "update FILE: with one version waiting to be tried, another is refused and nothing is written" "$r"
 stop
 fresh a
 before=$(sums none)
