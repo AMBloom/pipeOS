@@ -11,16 +11,17 @@
 #
 # each a file or a directory (ending in /), from the top of the repository.
 # The check runs when a file that differs from `next` is one of them or is
-# under one of them. A check with no such line always runs.
+# under one of them, or is the check itself. A check with no such line
+# always runs.
 #
 # What differs is everything between this checkout as it stands, committed
 # or not, and the commit where it left `next` (origin/next, or the branch
 # named in PIPEOS_CI_BASE).
 #
 # Every check runs, whatever changed, when: --all is given or
-# PIPEOS_CI_ALL=1; this script, a check, or anything in .github/ is among
-# the changes; or the commit where this left `next` cannot be found. When
-# in doubt, it runs.
+# PIPEOS_CI_ALL=1; this script or anything in .github/ is among the
+# changes; or the commit where this left `next` cannot be found. When in
+# doubt, it runs. A merge into `next` is run with --all.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -48,7 +49,7 @@ if [ "$all" = no ]; then
     if left=$(git merge-base HEAD "${PIPEOS_CI_BASE:-origin/next}" 2>/dev/null) &&
         git diff --name-only "$left" > "$changed" 2>/dev/null &&
         git ls-files --others --exclude-standard >> "$changed" 2>/dev/null; then
-        if grep -q '^scripts/ci\.sh$\|^scripts/check-\|^\.github/' "$changed"; then all=yes; fi
+        if grep -q '^scripts/ci\.sh$\|^\.github/' "$changed"; then all=yes; fi
     else
         all=yes
     fi
@@ -59,7 +60,7 @@ reaches() {
     [ "$all" = no ] || return 0
     inputs=$(sed -n 's/^# inputs: //p' "$1")
     [ -n "$inputs" ] || return 0
-    for input in $inputs; do
+    for input in $1 $inputs; do
         if awk -v p="${input%/}" '$0 == p || index($0, p "/") == 1 { found = 1 } END { exit !found }' "$changed"; then
             return 0
         fi

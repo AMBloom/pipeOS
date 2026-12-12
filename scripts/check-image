@@ -1,5 +1,7 @@
 #!/bin/sh
-# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ image/ scripts/ .gitignore LICENSE NOTICE
+# inputs: Cargo.toml Cargo.lock vendor/ rust-toolchain.toml .cargo/ image/ scripts/build-trial scripts/build-release scripts/assemble-image scripts/fetch-packages scripts/as-root .gitignore LICENSE NOTICE
+# (Not crates/: a change to the programs alone is not run through this
+# check until it is merged, when every check runs. scripts/ci.sh.)
 #
 # The system image is the locked packages, our two programs, our start-up
 # image and nothing else; and building it twice gives the same file. (#380:

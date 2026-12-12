@@ -1,5 +1,9 @@
 #!/bin/sh
-# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ image/ scripts/ .gitignore LICENSE NOTICE
+# inputs: Cargo.toml Cargo.lock vendor/ rust-toolchain.toml .cargo/ image/ scripts/build-trial scripts/build-release scripts/assemble-image scripts/fetch-packages scripts/as-root .gitignore LICENSE NOTICE scripts/try-in-vm scripts/make-stick scripts/make-broken-image
+# (Not crates/: starting machines is the slowest thing here, so a change to
+# the programs alone starts none until it is merged, when every check runs.
+# A change to how pipeosd updates, goes back or meets its slots is tried
+# here by hand before the push: sh scripts/check-start.)
 #
 # A machine starts from the system image: directly from a USB stick's slot,
 # and from a whole stick through UEFI firmware and GRUB, which starts a new

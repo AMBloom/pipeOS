@@ -85,7 +85,13 @@ run --all
 [ "$rc" = 1 ] && ran code && ran docs && ran always && last "3 checks run, 1 failed, 0 skipped" && r=ok || r=no
 row "--all runs every check, and the one that fails fails the run" "$r"
 
-for touched in scripts/ci.sh scripts/check-docs .github/workflows/ci.yml; do
+fresh
+echo "# more" >> "$t/repo/scripts/check-docs"; g commit -q -a -m "a check"
+run
+ran docs && ran always && skipped code && last "2 checks run, 0 failed, 1 skipped" && r=ok || r=no
+row "a change to a check runs that check, and not one it is no input of" "$r"
+
+for touched in scripts/ci.sh .github/workflows/ci.yml; do
     fresh
     mkdir -p "$t/repo/$(dirname "$touched")"; echo "# more" >> "$t/repo/$touched"
     g add -A; g commit -q -m touched
