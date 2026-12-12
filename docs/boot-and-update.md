@@ -145,7 +145,11 @@ The copy is one file, `/data/system/slots`, with a format number. It holds:
 
 - `good` and `try`, as in GRUB's file;
 - with `try`: the version being tried, whether this is an update or a
-  going back, and `handed-over`, set once GRUB's file has been written.
+  going back, and `handed-over`, set once GRUB's file has been written;
+- `previous`: the version this box ran before the one it is on, and the slot
+  it is in. It is written when a version that was tried passes its health
+  check, and taken away before an update writes the first byte to that
+  slot. It is what going back goes back to.
 
 It is **not part of the saved state**: it is not copied before an update and
 never put back after a failed one. Putting it back would undo the record of
@@ -241,6 +245,20 @@ The same switch made on purpose: `try` is set to the other slot, and the
 saved-state rule in section 7 decides what is kept. The other slot stays as it
 is until the next update overwrites it, so the Owner can go back at any time
 before then.
+
+- **Only to a version this box ran and kept.** The other slot can also hold
+  nothing, a version that was tried and rejected, or part of an image whose
+  write was cut off. None of those is "the previous version", so the box
+  goes back only to what the copy calls `previous`, and only while the slot
+  still says it holds that version. Otherwise it refuses and says why.
+- **It asks first.** `pipeos go-back` says which version the box would
+  restart into and names each part of the saved state that would be as it
+  was before the update (section 7), and changes nothing.
+  `pipeos go-back --yes` does it. The dashboard's button shows the same and
+  asks the same.
+- Going back is tried once, as an update is: the earlier version stays if
+  it passes its health check, and then the version left behind is the one
+  to go back to.
 
 ## 6. System and saved state
 

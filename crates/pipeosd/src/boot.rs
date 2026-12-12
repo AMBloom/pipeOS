@@ -41,6 +41,17 @@ pub struct Trying {
     pub handed_over: bool,
 }
 
+/// The version this box ran before the one it is on, whole in the other
+/// slot: what going back goes back to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Previous {
+    /// The slot it is in, `a` or `b`.
+    pub slot: String,
+    /// The version.
+    pub version: String,
+}
+
 /// The copy on the data volume.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -53,6 +64,12 @@ pub struct Words {
     /// How many times in a row GRUB's file was repaired because the box
     /// had started from the wrong slot.
     pub repairs: u32,
+    /// The version to go back to, if there is one. It is set when a version
+    /// that was tried is kept, and taken away before an update writes to
+    /// the slot it is in: a slot that holds a rejected version, or part of
+    /// an image, is not a version this box ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<Previous>,
 }
 
 impl Words {
@@ -63,6 +80,7 @@ impl Words {
             good: good.letter().into(),
             trying: None,
             repairs: 0,
+            previous: None,
         }
     }
 }
@@ -77,8 +95,11 @@ pub fn copy_path(data_volume: &Path) -> PathBuf {
 pub fn read_copy(path: &Path) -> Option<Words> {
     let words: Words = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
     let slot = |text: &str| matches!(text, "a" | "b");
-    (words.format == FORMAT && slot(&words.good) && words.trying.as_ref().is_none_or(|trying| slot(&trying.slot)))
-        .then_some(words)
+    (words.format == FORMAT
+        && slot(&words.good)
+        && words.trying.as_ref().is_none_or(|trying| slot(&trying.slot))
+        && words.previous.as_ref().is_none_or(|previous| slot(&previous.slot)))
+    .then_some(words)
 }
 
 /// Writes the copy: beside, then renamed, then the directory flushed.
@@ -294,6 +315,20 @@ mod tests {
     }
 
     #[test]
+    fn a_try_that_did_not_last_leaves_the_version_to_go_back_to() {
+        // going back was tried and the older version did not stay up
+        let previous = Some(Previous {
+            slot: "a".into(),
+            version: "2027.03".into(),
+        });
+        let mut before = copy(Slot::B, Some(trying("a", true)));
+        before.previous = previous.clone();
+        let (start, after) = at_start(Slot::B, Some(before), None);
+        assert!(matches!(start, Start::DidNotLast(_)));
+        assert_eq!((after.trying, after.previous), (None, previous));
+    }
+
+    #[test]
     fn on_a_slot_the_copy_does_not_know_it_repairs_once_and_then_stays() {
         // slot b is good, GRUB's file was damaged, and GRUB started slot a
         let before = copy(Slot::B, None);
@@ -380,11 +415,24 @@ mod tests {
             fs::read_to_string(&path).unwrap(),
             "{\"format\":1,\"good\":\"a\",\"trying\":{\"slot\":\"b\",\"version\":\"2027.04\",\"purpose\":\"update\",\"handed-over\":true},\"repairs\":0}\n"
         );
+        // the version to go back to is written only when there is one
+        let mut kept = copy(Slot::B, None);
+        kept.previous = Some(Previous {
+            slot: "a".into(),
+            version: "2027.03".into(),
+        });
+        write_copy(&path, &kept).unwrap();
+        assert_eq!(read_copy(&path), Some(kept));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "{\"format\":1,\"good\":\"b\",\"trying\":null,\"repairs\":0,\"previous\":{\"slot\":\"a\",\"version\":\"2027.03\"}}\n"
+        );
         for noise in [
             "",
             "{",
             "{\"format\":2,\"good\":\"a\",\"trying\":null,\"repairs\":0}",
             "{\"format\":1,\"good\":\"c\",\"trying\":null,\"repairs\":0}",
+            "{\"format\":1,\"good\":\"a\",\"trying\":null,\"repairs\":0,\"previous\":{\"slot\":\"c\",\"version\":\"2027.03\"}}",
         ] {
             fs::write(&path, noise).unwrap();
             assert_eq!(read_copy(&path), None, "{noise}");

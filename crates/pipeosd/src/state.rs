@@ -304,6 +304,30 @@ impl State {
         Ok(arrival)
     }
 
+    /// Going back from `running`, before it is done: the parts whose changes
+    /// since the update would be lost, because the older version will take
+    /// them from the copy made before `running` first used the saved state.
+    ///
+    /// They are the parts whose format is no longer the one in the copy. By
+    /// the rule for whoever changes a format (`docs/boot-and-update.md`
+    /// section 7), a new number is one an older version cannot read. A part
+    /// first saved since the update is not in the copy and is not named:
+    /// if the older version cannot read it, it leaves it alone and says so
+    /// in its health verdict.
+    pub fn lost_by_going_back(&self, running: Version, parts: &[&Part]) -> Result<Vec<&'static str>, StateError> {
+        let copy = State::at(&self.copy_dir(running));
+        let mut lost = Vec::new();
+        for part in parts {
+            let (Some(before), Some(now)) = (copy.stored(part)?, self.stored(part)?) else {
+                continue;
+            };
+            if before.format != now.format {
+                lost.push(part.name);
+            }
+        }
+        Ok(lost)
+    }
+
     /// A part as it lies in its file, whatever its format: `None` if it has
     /// never been saved.
     fn stored(&self, part: &Part) -> Result<Option<Stored>, StateError> {
@@ -484,8 +508,12 @@ mod tests {
         state.write(&NEWER, json!({ "name": "renamed" })).unwrap();
         state.write(&NOTE, json!("changed since")).unwrap();
 
+        // what the owner is told before going back is what then happens
+        let named = state.lost_by_going_back(v("2027.04"), &[&NEWER, &NOTE]).unwrap();
+        assert_eq!(named, ["name"]);
+
         let arrival = state.arrive(v("2027.03"), &[&OLDER, &NOTE]).unwrap();
-        assert_eq!(arrival.taken_from_copy, ["name"]);
+        assert_eq!(arrival.taken_from_copy, named);
         assert!(arrival.unreadable.is_empty());
         assert_eq!(state.read(&OLDER).unwrap(), Some(json!("desk")), "the copy's");
         assert_eq!(
@@ -498,6 +526,22 @@ mod tests {
             !dir.join("before-2027.04").exists(),
             "the copy outlived the version it was for"
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn going_back_loses_nothing_when_no_format_changed_or_there_is_no_copy() {
+        let dir = scratch("nothing-lost");
+        let state = State::at(&dir);
+        assert!(state.lost_by_going_back(v("2027.04"), &[&OLDER]).unwrap().is_empty());
+        state.arrive(v("2027.03"), &[&OLDER]).unwrap();
+        state.write(&OLDER, json!("desk")).unwrap();
+        state.arrive(v("2027.04"), &[&OLDER]).unwrap();
+        state.write(&OLDER, json!("renamed")).unwrap();
+        assert!(state.lost_by_going_back(v("2027.04"), &[&OLDER]).unwrap().is_empty());
+        let arrival = state.arrive(v("2027.03"), &[&OLDER]).unwrap();
+        assert!(arrival.taken_from_copy.is_empty());
+        assert_eq!(state.read(&OLDER).unwrap(), Some(json!("renamed")));
         fs::remove_dir_all(dir).unwrap();
     }
 

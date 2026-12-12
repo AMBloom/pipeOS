@@ -258,6 +258,14 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             },
             Err(reason) => Response::Refused { reason },
         },
+        Request::GoBackPlan {} => match go_back_plan(settings) {
+            Ok((slot, version, lost)) => Response::GoBackPlan {
+                slot: slot.letter().into(),
+                version,
+                lost,
+            },
+            Err(reason) => Response::Refused { reason },
+        },
         Request::GoBack {} => match go_back(settings) {
             Ok((slot, version)) => Response::GoingBack {
                 slot: slot.letter().into(),
@@ -543,13 +551,30 @@ fn decide_trial(settings: &Settings, trying: &boot::Trying) {
     } else {
         release::grubenv::Slot::A
     };
-    let words = boot::Words::settled(slot);
+    // the slot the box came from holds the version it ran until now, whole:
+    // that is the one to go back to
+    let mut words = boot::Words::settled(slot);
+    let stick = own_stick(settings);
+    words.previous = match stick
+        .as_ref()
+        .map_err(String::clone)
+        .and_then(|stick| version_in(settings, stick, slot.other()))
+    {
+        Ok(version) => Some(boot::Previous {
+            slot: slot.other().letter().into(),
+            version,
+        }),
+        Err(why) => {
+            eprintln!("pipeosd: update: there will be no version to go back to: {why}");
+            None
+        }
+    };
     if let Err(e) = boot::write_copy(&path, &words) {
         // nothing has changed: the box starts the old slot next time
         eprintln!("pipeosd: update: the new slot could not be saved as the one to start from: {e}");
         return;
     }
-    let told = own_stick(settings).and_then(|stick| tell_grub(settings, &stick, &words));
+    let told = stick.and_then(|stick| tell_grub(settings, &stick, &words));
     if let Err(why) = told {
         // the copy is the authority: the next start puts GRUB's file right
         eprintln!("pipeosd: update: GRUB's settings file could not be written: {why}");
@@ -598,25 +623,39 @@ fn go_back(settings: &Settings) -> Result<(release::grubenv::Slot, String), Stri
     try_other_slot(None, settings)
 }
 
-/// Sets the other slot to be tried once and restarts: after writing `file`
-/// to it, or, with no file, as it is.
-fn try_other_slot(file: Option<&Path>, settings: &Settings) -> Result<(release::grubenv::Slot, String), String> {
+/// What going back would do, and nothing done: the slot and the version,
+/// and the parts of the saved state whose changes since the update would
+/// be lost (section 7). Refused when going back would be.
+fn go_back_plan(settings: &Settings) -> Result<(release::grubenv::Slot, String, Vec<String>), String> {
     let stick = own_stick(settings)?;
     health::data_volume_is_mounted(&places(settings))?;
-    let path = boot::copy_path(&settings.data_volume);
-    let mut words = boot::read_copy(&path).unwrap_or_else(|| boot::Words::settled(stick.started.slot));
+    let words = boot::read_copy(&boot::copy_path(&settings.data_volume))
+        .unwrap_or_else(|| boot::Words::settled(stick.started.slot));
+    may_try_other_slot(&words, &stick)?;
+    let (slot, version) = previous_version(settings, &stick, &words)?;
+    // a build that is not a release has no version, and made no copy
+    let lost = match release::Version::built_as() {
+        Some(running) => state::State::at(&settings.state_dir)
+            .lost_by_going_back(running, state::PARTS)
+            .map_err(|e| e.to_string())?,
+        None => Vec::new(),
+    };
+    Ok((slot, version, lost.into_iter().map(String::from).collect()))
+}
+
+/// Whether the other slot may be set to be tried now.
+fn may_try_other_slot(words: &boot::Words, stick: &slots::Stick) -> Result<(), String> {
     if let Some(waiting) = &words.trying {
         return Err(format!("version {} is already waiting to be tried", waiting.version));
     }
     if words.good != stick.started.slot.letter() {
         return Err("this box is not running the slot it starts from; restart it first".into());
     }
-    if WRITING.swap(true, Ordering::SeqCst) {
-        return Err("another image is being written; wait for it".into());
-    }
-    let written = file.map_or(Ok(stick.started.slot.other()), |file| stick.write_idle(file));
-    WRITING.store(false, Ordering::SeqCst);
-    let slot = written?;
+    Ok(())
+}
+
+/// The version in `slot`, as the system in it says.
+fn version_in(settings: &Settings, stick: &slots::Stick, slot: release::grubenv::Slot) -> Result<String, String> {
     let device = stick.partition(if slot == release::grubenv::Slot::A { 2 } else { 3 })?;
     let version = with_mounted(settings, &device, "squashfs", "ro", |dir| {
         fs::read_to_string(dir.join("etc/pipeos-release"))
@@ -627,6 +666,67 @@ fn try_other_slot(file: Option<&Path>, settings: &Settings) -> Result<(release::
     if version.parse::<release::Version>().is_err() {
         return Err(format!("slot {} does not say which version it holds", slot.letter()));
     }
+    Ok(version)
+}
+
+/// The version to go back to: the one the copy says this box ran before,
+/// if the other slot still holds it.
+fn previous_version(
+    settings: &Settings,
+    stick: &slots::Stick,
+    words: &boot::Words,
+) -> Result<(release::grubenv::Slot, String), String> {
+    let other = stick.started.slot.other();
+    let Some(previous) = words
+        .previous
+        .as_ref()
+        .filter(|previous| previous.slot == other.letter())
+    else {
+        return Err(format!(
+            "there is no version to go back to: slot {} does not hold one this box ran and kept",
+            other.letter()
+        ));
+    };
+    let version = version_in(settings, stick, other)?;
+    if version != previous.version {
+        return Err(format!(
+            "there is no version to go back to: slot {} holds version {version}, and this box ran {} before",
+            other.letter(),
+            previous.version
+        ));
+    }
+    Ok((other, version))
+}
+
+/// Sets the other slot to be tried once and restarts: after writing `file`
+/// to it, or, with no file, as it is.
+fn try_other_slot(file: Option<&Path>, settings: &Settings) -> Result<(release::grubenv::Slot, String), String> {
+    let stick = own_stick(settings)?;
+    health::data_volume_is_mounted(&places(settings))?;
+    let path = boot::copy_path(&settings.data_volume);
+    let mut words = boot::read_copy(&path).unwrap_or_else(|| boot::Words::settled(stick.started.slot));
+    may_try_other_slot(&words, &stick)?;
+    let save = |words: &boot::Words| {
+        boot::write_copy(&path, words).map_err(|e| format!("the slot to try could not be saved: {e}"))
+    };
+    let (slot, version) = match file {
+        // going back: only to the version this box ran before
+        None => previous_version(settings, &stick, &words)?,
+        Some(file) => {
+            if WRITING.swap(true, Ordering::SeqCst) {
+                return Err("another image is being written; wait for it".into());
+            }
+            // from the first byte written, the slot no longer holds a
+            // version to go back to
+            let written = stick.write_idle(file, || match words.previous.take() {
+                Some(_) => save(&words),
+                None => Ok(()),
+            });
+            WRITING.store(false, Ordering::SeqCst);
+            let slot = written?;
+            (slot, version_in(settings, &stick, slot)?)
+        }
+    };
     if file.is_some() {
         eprintln!(
             "pipeosd: update: version {version} written to slot {} and read back",
@@ -644,9 +744,6 @@ fn try_other_slot(file: Option<&Path>, settings: &Settings) -> Result<(release::
             boot::Purpose::GoBack
         },
         handed_over: false,
-    };
-    let save = |words: &boot::Words| {
-        boot::write_copy(&path, words).map_err(|e| format!("the slot to try could not be saved: {e}"))
     };
     words.trying = Some(trying.clone());
     save(&words)?;
