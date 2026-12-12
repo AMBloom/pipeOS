@@ -718,9 +718,12 @@ fn try_other_slot(file: Option<&Path>, settings: &Settings) -> Result<(release::
             }
             // from the first byte written, the slot no longer holds a
             // version to go back to
-            let written = stick.write_idle(file, || match words.previous.take() {
-                Some(_) => save(&words),
-                None => Ok(()),
+            let written = stick.write_idle(file, || {
+                if words.previous.take().is_some() {
+                    save(&words)?;
+                }
+                eprintln!("pipeosd: update: writing slot {}", stick.started.slot.other().letter());
+                Ok(())
             });
             WRITING.store(false, Ordering::SeqCst);
             let slot = written?;

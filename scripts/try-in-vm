@@ -43,7 +43,9 @@
 #   --decoy FILE        attach FILE as another USB stick, ahead of the box's
 #   --append WORDS      more words for the kernel command line
 #   --until REGEX       the line to wait for (default: the system's own
-#                       init has started)
+#                       init has started). With --run, the machine is
+#                       stopped at this line whatever the command has done
+#                       by then: that is a power cut at that point
 #   --until-restart     wait for the machine to restart instead; QEMU is
 #                       told to stop at a restart
 #   --deadline SECONDS  how long to wait (default 300)
@@ -66,7 +68,7 @@
 # and with this machine's otherwise.
 set -eu
 PATH=$PATH:/usr/sbin:/sbin
-slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='OpenRC .* is starting up' restart=no deadline=300 memory=2048
+slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='' restart=no deadline=300 memory=2048
 image='' log=''
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -96,7 +98,12 @@ no() { echo "try-in-vm: $*" >&2; exit 2; }
 case $slot in a) number=2 ;; b) number=3 ;; *) no "--slot is a or b" ;; esac
 [ -n "$stick" ] || [ -s "$image" ] || no "$image is not an image"
 [ -z "$run" ] || [ -z "$stick" ] || no "--run is not for --stick: GRUB loads the start-up image there"
-[ -z "$run" ] || until='^pipeos-test: end [0-9]+'
+# a line asked for is the line waited for; otherwise the command's end, or
+# the system's own init
+cut=no
+if [ -n "$until" ]; then [ -z "$run" ] || cut=yes
+elif [ -n "$run" ]; then until='^pipeos-test: end [0-9]+'
+else until='OpenRC .* is starting up'; fi
 command -v qemu-system-x86_64 >/dev/null || no "qemu-system-x86_64 is not installed"
 
 t=$(mktemp -d)
@@ -220,7 +227,7 @@ qemu=$!
 
 while :; do
     if [ "$restart" = no ] && grep -Eq -e "$until" "$log"; then
-        [ -z "$run" ] || grep -q '^pipeos-test: end 0' "$log" || exit 4
+        [ -z "$run" ] || [ "$cut" = yes ] || grep -q '^pipeos-test: end 0' "$log" || exit 4
         exit 0
     fi
     if ! kill -0 "$qemu" 2>/dev/null; then
