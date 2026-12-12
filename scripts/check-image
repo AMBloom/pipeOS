@@ -63,6 +63,11 @@ grep -v '^[[:space:]]*#' image/packages | grep -v '^[[:space:]]*$' | sort > "$t/
 cmp -s "$t/chosen" "$t/x/etc/apk/world" && r=ok || r=no
 row "its own list of packages is image/packages" "$r"
 
+# no live package upgrade (#378): the image names nowhere to get a package
+# from, so the package tool in it has nothing to upgrade to
+if ! awk '$4 ~ /^etc\/apk\/repositories/' "$t/entries" | grep -q . && [ -s "$t/entries" ]; then r=ok; else r=no; fi
+row "the image names no package repository: nothing in it can upgrade its packages" "$r"
+
 # every file is a locked package's, or ours, or on the short list of files
 # package scripts write; links need no owner
 awk '/^F:/{d=substr($0,3)} /^R:/{print (d==""?"":d"/") substr($0,3)}' "$t/x/lib/apk/db/installed" | sort -u > "$t/owned"

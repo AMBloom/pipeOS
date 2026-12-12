@@ -30,7 +30,10 @@ read.
 - A small try-once mechanism on GRUB, after RAUC's design, not an adopted
   update tool (#373).
 - Updates are whole versions, offered and never applied without the Owner
-  (#376, #378). Going back is a button (#377) and also happens unattended when
+  (#376, #378). That is the only way a box's system changes: there is no
+  package upgrade, no setting for one, and the image names no package
+  repository (`scripts/check-image`). A package added by hand on a running
+  box is in memory and is gone at the next restart. Going back is a button (#377) and also happens unattended when
   the new version is not healthy (#375).
 - Today's boxes move on new sticks; no stick is converted in place (#384).
 - A release is offered to every box at once. The protection is that updates
@@ -104,7 +107,7 @@ this document:
 | The system at start-up | Alpine's packages are installed into memory from a repository on the stick, then a saved-state archive is unpacked over them | One image, built once by CI, mounted read-only |
 | pipeOS's own code | Inside the saved-state archive (`/usr/local`), so it is "settings" | Inside the image, so it is "system" |
 | What a version is | The packages, plus whatever the archive holds on that box | One file with one checksum, the same on every box |
-| Live package upgrades | Possible, and used | Impossible by construction (#378) |
+| Live package upgrades | Possible, and used | None (#378): the image names no package repository, and the system is read-only |
 | Kernel modules | A separate file (`modloop`) | Inside the image |
 
 What it buys: the version a box runs is exactly the version that was tested;
