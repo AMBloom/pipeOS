@@ -307,14 +307,21 @@ lives on the data volume.**
   whole of it is copied to `state/before-<version>/`. The new version then
   upgrades the parts whose format changed. The copy is kept until the next
   update replaces it.
-- **Going back.** The old version looks at each part. If it can read the
-  part's format, it keeps the part as it is, with every change made since. If
-  it cannot, it takes that part from the copy made before the upgrade, and the
-  changes made to that part since are lost.
-- Before the Owner confirms going back, the page names each part that would
-  be taken from the copy, in plain words: "schedules changed since the update
-  will be lost". When the box goes back by itself (#375), the same list is in
-  the notice.
+- **Going back, when the Owner asks** (#377). The old version looks at each
+  part. If it can read the part's format, it keeps the part as it is, with
+  every change made since. If it cannot, it takes that part from the copy
+  made before the upgrade, and the changes made to that part since are lost.
+  Before the Owner confirms, the page names each part that would be taken
+  from the copy, in plain words: "schedules changed since the update will be
+  lost".
+- **Back by itself, after a rejected update** (#375, step 8 in section 5).
+  The old version puts back the whole copy: every part is as it was before
+  the update, and a part that was not there then is taken away. Nothing the
+  rejected version wrote is trusted, and what was changed while it was being
+  tried is lost; the notice names those parts. The old version knows which
+  rule applies from how it was started: a version gone back to on purpose is
+  itself being tried, and one that is back because the update did not last
+  is not.
 - **The rule for whoever changes a format:** add, do not alter. A new field
   that an old version ignores does not need a new format number, and then
   going back loses nothing. A new number is for a change an old version would

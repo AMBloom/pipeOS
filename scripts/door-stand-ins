@@ -31,9 +31,9 @@ mounted rw
 
 n=0; fail=0
 row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
-start() { # start UID [more options]
+start() { # start UID [more options]: $pipeosd, if set, is the pipeosd to start
     uid=$1; shift
-    PATH="$t/bin:$PATH" "$bin/pipeosd" --allow-uid "$uid" --socket "$t/door.sock" --sys-root "$t/sys" \
+    PATH="$t/bin:$PATH" "${pipeosd:-$bin/pipeosd}" --allow-uid "$uid" --socket "$t/door.sock" --sys-root "$t/sys" \
         --data-volume "$t/data" --mounts "$t/mounts" "$@" 2>"$t/daemon.log" &
     pid=$!
     i=0
@@ -43,6 +43,12 @@ start() { # start UID [more options]
         i=$((i + 1)); [ "$i" -lt 200 ] || { echo "pipeosd did not start"; cat "$t/daemon.log"; exit 1; }
         sleep 0.05
     done
+}
+# a pipeosd built as a release is, with the version given to the build
+as_version() { # as_version VERSION: $t/pipeosd-VERSION says it is VERSION
+    PIPEOS_VERSION=$1 CARGO_NET_OFFLINE=true CARGO_TARGET_DIR=$PWD/target/versions \
+        cargo build --locked --release --target "$target" -p pipeosd >/dev/null 2>&1
+    cp "$PWD/target/versions/$target/release/pipeosd" "$t/pipeosd-$1"
 }
 stop() { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; pid=; }
 

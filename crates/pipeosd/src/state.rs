@@ -174,6 +174,10 @@ pub struct Arrival {
     /// Parts this version cannot read and has no copy of. They are left as
     /// they are.
     pub unreadable: Vec<&'static str>,
+    /// After a rejected update: parts that were changed while the newer
+    /// version was tried, now as they were before it. Those changes are
+    /// lost.
+    pub put_back: Vec<&'static str>,
 }
 
 /// The file that says which version last used the saved state. It is not
@@ -219,12 +223,25 @@ impl State {
     /// - A newer version: the whole saved state is first copied to
     ///   `before-<running>/`, then each part in an older format is rewritten
     ///   in this version's.
-    /// - An older version, which is going back: a part it can read is kept
-    ///   as it is, with every change since. One it cannot read is taken
-    ///   from the copy the newer version made, and named.
+    /// - An older version, which the Owner went back to: a part it can read
+    ///   is kept as it is, with every change since. One it cannot read is
+    ///   taken from the copy the newer version made, and named.
     ///
     /// It can be stopped at any point and called again.
     pub fn arrive(&self, running: Version, parts: &[&Part]) -> Result<Arrival, StateError> {
+        self.meet(running, parts, false)
+    }
+
+    /// The same, when the newer version that last used the saved state was
+    /// tried and rejected: the whole saved state is put back from the copy
+    /// made before that version changed anything, so the box is as it was
+    /// before the update. A part that was not there then is taken away.
+    /// With no copy to put back, the rule for going back applies.
+    pub fn arrive_after_rejected(&self, running: Version, parts: &[&Part]) -> Result<Arrival, StateError> {
+        self.meet(running, parts, true)
+    }
+
+    fn meet(&self, running: Version, parts: &[&Part], rejected: bool) -> Result<Arrival, StateError> {
         fs::create_dir_all(&self.dir)?;
         let mut arrival = Arrival::default();
         let last = match fs::read_to_string(self.dir.join(LAST_VERSION)) {
@@ -277,7 +294,14 @@ impl State {
             }
             Some(last) => {
                 let copy = self.copy_dir(last);
+                let whole = rejected && copy.is_dir();
                 for part in parts {
+                    if whole {
+                        if self.put_back(part.name, &copy)? {
+                            arrival.put_back.push(part.name);
+                        }
+                        continue;
+                    }
                     match self.read(part) {
                         Ok(_) => {}
                         Err(StateError::OtherFormat { .. }) => match fs::read(copy.join(part.name)) {
@@ -326,6 +350,28 @@ impl State {
             }
         }
         Ok(lost)
+    }
+
+    /// Makes the file `name` what it is in `copy`, or takes it away if it
+    /// is not there. Says whether that changed anything.
+    fn put_back(&self, name: &str, copy: &Path) -> io::Result<bool> {
+        let read = |path: PathBuf| match fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        };
+        let before = read(copy.join(name))?;
+        if before == read(self.dir.join(name))? {
+            return Ok(false);
+        }
+        match before {
+            Some(before) => self.put(name, &before)?,
+            None => {
+                fs::remove_file(self.dir.join(name))?;
+                File::open(&self.dir)?.sync_all()?;
+            }
+        }
+        Ok(true)
     }
 
     /// A part as it lies in its file, whatever its format: `None` if it has
@@ -542,6 +588,55 @@ mod tests {
         let arrival = state.arrive(v("2027.03"), &[&OLDER]).unwrap();
         assert!(arrival.taken_from_copy.is_empty());
         assert_eq!(state.read(&OLDER).unwrap(), Some(json!("renamed")));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn after_a_rejected_update_every_part_is_as_it_was_before_it() {
+        let dir = scratch("rejected");
+        let state = State::at(&dir);
+        const NOTE: Part = Part {
+            name: "note",
+            writes: 1,
+            reads: 1..=1,
+            upgrade: |_, content| content,
+        };
+        const ADDED: Part = Part {
+            name: "added",
+            writes: 1,
+            reads: 1..=1,
+            upgrade: |_, content| content,
+        };
+        let parts: [&Part; 3] = [&OLDER, &NOTE, &ADDED];
+        state.arrive(v("2027.03"), &parts).unwrap();
+        state.write(&OLDER, json!("desk")).unwrap();
+        state.write(&NOTE, json!("before")).unwrap();
+        state.arrive(v("2027.04"), &[&NEWER, &NOTE, &ADDED]).unwrap();
+        // while the new version was tried: one part it upgraded, one the
+        // old version could still read, and one that was not there before
+        state.write(&NOTE, json!("changed since")).unwrap();
+        state.write(&ADDED, json!("new")).unwrap();
+
+        let arrival = state.arrive_after_rejected(v("2027.03"), &parts).unwrap();
+        assert_eq!(arrival.put_back, ["name", "note", "added"]);
+        assert!(arrival.taken_from_copy.is_empty());
+        assert_eq!(state.read(&OLDER).unwrap(), Some(json!("desk")));
+        assert_eq!(state.read(&NOTE).unwrap(), Some(json!("before")));
+        assert_eq!(state.read(&ADDED).unwrap(), None);
+        assert_eq!(fs::read_to_string(dir.join("version")).unwrap(), "2027.03\n");
+        assert!(!dir.join("before-2027.04").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn after_a_rejected_update_with_no_copy_the_rule_for_going_back_applies() {
+        let dir = scratch("rejected-no-copy");
+        let state = State::at(&dir);
+        state.arrive(v("2027.04"), &[&OLDER]).unwrap();
+        state.write(&OLDER, json!("desk")).unwrap();
+        let arrival = state.arrive_after_rejected(v("2027.03"), &[&OLDER]).unwrap();
+        assert_eq!(arrival, Arrival::default());
+        assert_eq!(state.read(&OLDER).unwrap(), Some(json!("desk")));
         fs::remove_dir_all(dir).unwrap();
     }
 
