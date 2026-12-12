@@ -1,23 +1,58 @@
 #!/bin/sh
-# Make a version that fails to start, for trying what a box does with one:
-# the real kernel and start-up image out of IMAGE, and a system whose init
-# cannot run, so the kernel panics as soon as the start-up image hands over.
+# Make a version that a box must reject, for trying what a box does with one.
 #
-#   scripts/make-broken-image IMAGE BROKEN [VERSION]
+#   scripts/make-broken-image [--unhealthy] IMAGE BROKEN [VERSION]
 #
-# IMAGE is a system image from scripts/build-release with tool-packages/
+# Without --unhealthy it fails to start: the real kernel and start-up image
+# out of IMAGE, and a system whose init cannot run, so the kernel panics as
+# soon as the start-up image hands over.
+#
+# With --unhealthy it starts and fails its own health check: the whole
+# system, put together again as the release build puts it together
+# (scripts/assemble-image, from what the build left beside IMAGE), with one
+# line changed: pipeosd is told to keep the saved state where no directory
+# can be made, under a file. Its door opens and its data volume is mounted,
+# so it gives its verdict and can record why it was rejected. This needs
+# root as the build does (scripts/as-root).
+#
+# IMAGE is a system image from scripts/build-release, with what that left
 # beside it. BROKEN is the file to write. It says it is VERSION (default
 # 2027.04).
 set -eu
-case $# in 2|3) ;; *) echo "usage: scripts/make-broken-image IMAGE BROKEN [VERSION]" >&2; exit 2 ;; esac
+unhealthy=no
+if [ "${1:-}" = --unhealthy ]; then unhealthy=yes; shift; fi
+case $# in 2|3) ;; *) echo "usage: scripts/make-broken-image [--unhealthy] IMAGE BROKEN [VERSION]" >&2; exit 2 ;; esac
 image=$1 broken=$2 version=${3:-2027.04}
 no() { echo "make-broken-image: $*" >&2; exit 1; }
 [ -s "$image" ] || no "$image is not an image"
-packages=$(dirname "$image")/tool-packages
+out=$(cd "$(dirname "$image")" && pwd)
+packages=$out/tool-packages
 [ -d "$packages" ] || no "there is no tool-packages/ beside $image"
 
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
+
+if [ "$unhealthy" = yes ]; then
+    for f in source/image source/scripts/assemble-image source/scripts/as-root packages apk.static pipeos pipeosd pipeos-cpio; do
+        [ -e "$out/$f" ] || no "there is no $f beside $image: it must be as scripts/build-release left it"
+    done
+    # only image/ is read from the source, and only this copy is changed
+    mkdir "$t/source"
+    cp -R "$out/source/image" "$t/source/image"
+    service=$t/source/image/system/etc/init.d/pipeosd
+    sed -i 's|^command_args="--allow-uid \(.*\)"$|command_args="--allow-uid \1 --state-dir /data/system/slots/state"|' "$service"
+    grep -q '^command_args=.* --state-dir /data/system/slots/state"$' "$service" \
+        || no "image/system/etc/init.d/pipeosd no longer has the line this changes"
+    # the time the build gave every file: the tagged commit's
+    epoch=$(stat -c %Y "$out/source/image/services")
+    rm -f "$broken"
+    : > "$broken"
+    "$out/source/scripts/as-root" "$out" sh "$out/source/scripts/assemble-image" \
+        "$t/source" "$out" "$version" "$epoch" "$broken" || no "the image was not put together"
+    [ -s "$broken" ] || no "the image was not written"
+    exit 0
+fi
+
 mkdir "$t/tools"
 for p in "$packages"/*.apk; do tar -xzf "$p" -C "$t/tools" 2>/dev/null; done
 locked() { tool=$1; shift; "$t/tools/lib/ld-musl-x86_64.so.1" --library-path "$t/tools/lib:$t/tools/usr/lib" "$t/tools/$tool" "$@"; }

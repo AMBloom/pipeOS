@@ -16,8 +16,8 @@
 #
 # The image, pipeos-<version>.squashfs, is those packages installed into an
 # empty root, with the two programs, packed by scripts/assemble-image. That
-# step installs files with their real owners, so it runs as root: directly,
-# or as root in a user namespace (needs newuidmap), or through sudo.
+# step installs files with their real owners, so it runs as root
+# (scripts/as-root).
 #
 # The image also holds the start-up image a box starts from,
 # boot/initramfs-pipeos: image/startup/init, the image's own busybox and the
@@ -108,24 +108,11 @@ said=$("$out/pipeos" --socket "$out/no-such-socket" version | head -1)
 echo "$version" > "$out/VERSION"
 
 if [ "$image" = yes ]; then
-    # a user namespace is used only if, inside it, a file can be given
-    # another owner: some systems let the namespace be made and then allow
-    # nothing in it
-    userns_works() {
-        # shellcheck disable=SC2016  # $1 is for the inner shell
-        unshare --map-auto --map-root-user sh -c \
-            'f=$1/owner-probe && : > "$f" && chown 1:1 "$f" && rm -f "$f"' sh "$out" 2>/dev/null
-    }
-    as_root() {
-        if [ "$(id -u)" = 0 ]; then "$@"
-        elif userns_works; then unshare --map-auto --map-root-user "$@"
-        elif sudo -n true 2>/dev/null; then sudo -n "$@"
-        else no "the image step needs root: run as root, install newuidmap (package uidmap), or allow sudo"
-        fi
-    }
     epoch=$(git -C "$repo" log -1 --format=%ct "$commit")
     : > "$out/pipeos-$version.squashfs"
-    as_root sh "$out/source/scripts/assemble-image" "$out/source" "$out" "$version" "$epoch" "$out/pipeos-$version.squashfs"
+    "$out/source/scripts/as-root" "$out" sh "$out/source/scripts/assemble-image" \
+        "$out/source" "$out" "$version" "$epoch" "$out/pipeos-$version.squashfs" \
+        || no "the image step failed"
     [ -s "$out/pipeos-$version.squashfs" ] || no "the image was not written"
     echo "build-release: image $(sha256sum "$out/pipeos-$version.squashfs" | cut -d' ' -f1)  pipeos-$version.squashfs"
 fi

@@ -177,6 +177,23 @@ if id=$(stick "$img" "$t/stick") && update "$t/stick" "$t/broken.squashfs" "$t/r
     && grep -aq '^starts    slot a' "$t/r-after.log"; then r=ok; else r=no; show "$t/r-write.log" "$t/r-try.log" "$t/r-after.log"; fi
 row "a box updated to a version that cannot start is back on the old one by itself, and says which was rejected and why" "$r"
 
+# a version that starts and is not healthy (#375): the whole real system,
+# with pipeosd told to keep the saved state where no directory can be made,
+# which its own health verdict fails on. Nothing panics: the version itself says it
+# is not healthy and restarts the box, and GRUB starts the old slot
+if "$here/scripts/make-broken-image" --unhealthy "$img" "$t/unhealthy.squashfs" 2027.04 2>"$t/unhealthy.log"; then
+    why='the saved state can be read and written: the saved state cannot be used: '
+    rm -f "$t/stick.firmware"
+    if id=$(stick "$img" "$t/stick") && update "$t/stick" "$t/unhealthy.squashfs" "$t/h-write.log" \
+        && boot "$t/stick" "$t/h-try.log" --until 'pipeosd: slots: running slot a; DidNotLast' \
+        && by_grub "$t/h-try.log" "$id" b 2027.04 && ! grep -aq 'Kernel panic' "$t/h-try.log" \
+        && grep -aq "^pipeosd: update: version 2027.04 failed its health check: $why" "$t/h-try.log" \
+        && versions "$t/stick" "$t/h-after.log" \
+        && grep -aq "^tried     2027.04: rejected: $why" "$t/h-after.log" \
+        && grep -aq '^starts    slot a' "$t/h-after.log"; then r=ok; else r=no; show "$t/h-write.log" "$t/h-try.log" "$t/h-after.log"; fi
+else r=no; show "$t/unhealthy.log"; fi
+row "a box updated to a version that starts and fails its health check is back on the old one by itself, and says which was rejected and why" "$r"
+
 rm -f "$t/stick.firmware"
 stick "$img" "$t/stick" >/dev/null
 # the stick's fourth partition, taken out of a stick as it is made: the
