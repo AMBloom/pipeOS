@@ -32,6 +32,12 @@ if ! "$here/scripts/build-trial" --once "$trial" 2027.03 >"$t/build.log" 2>&1; t
     tail -30 "$t/build.log"; echo "check-start: no image to start"; exit 1
 fi
 img=$trial/pipeos-2027.03.squashfs
+# the version after it, for the update: the same files built as 2027.04,
+# inside the first trial's directory so that it is removed with it
+if ! "$here/scripts/build-trial" --once "$trial/next" 2027.04 >"$t/build-next.log" 2>&1; then
+    tail -30 "$t/build-next.log"; echo "check-start: no second version to update to"; exit 1
+fi
+next=$trial/next/pipeos-2027.04.squashfs
 
 # the locked build tools, not this machine's
 mkdir "$t/tools"
@@ -173,12 +179,24 @@ su -s /bin/sh pipeos -c "pipeos health && pipeos update /run/new.img"' "$img" "$
 }
 versions() { vm --on "$1" --run 'su -s /bin/sh pipeos -c "pipeos versions"' "$img" "$2" >/dev/null; }
 rm -f "$t/stick.firmware"
-if id=$(stick "$img" "$t/stick") && update "$t/stick" "$img" "$t/u-write.log" \
-    && boot "$t/stick" "$t/u-try.log" --until 'pipeosd: update: version 2027.03 passed its health check; slot b is now' \
-    && by_grub "$t/u-try.log" "$id" b 2027.03 \
+if id=$(stick "$img" "$t/stick") && update "$t/stick" "$next" "$t/u-write.log" \
+    && boot "$t/stick" "$t/u-try.log" --until 'pipeosd: update: version 2027.04 passed its health check; slot b is now' \
+    && by_grub "$t/u-try.log" "$id" b 2027.04 \
+    && grep -aq 'pipeosd: saved state: copied to /data/state/before-2027.04 before 2027.04 changed it' "$t/u-try.log" \
     && boot "$t/stick" "$t/u-after.log" --until 'pipeosd: slots: running slot b; Ordinary' \
     && [ "$(grep -ac '^pipeos-startup: disk ' "$t/u-after.log")" = 1 ]; then r=ok; else r=no; show "$t/u-write.log" "$t/u-try.log" "$t/u-after.log"; fi
 row "a box updated from a file restarts into the new version, which passes its health check and is the one it starts from after" "$r"
+
+# the same stick, now on 2027.04 in slot b (#379, #377): a setting is
+# changed, the owner goes back, and the older version has the change
+if vm --on "$t/stick" --slot b --run 'su -s /bin/sh pipeos -c "pipeos name desk-two && pipeos go-back && pipeos go-back --yes"' "$next" "$t/b-ask.log" >/dev/null \
+    && grep -aq '^going back restarts this box into version 2027.03, in slot a' "$t/b-ask.log" \
+    && boot "$t/stick" "$t/b-try.log" --until 'pipeosd: update: version 2027.03 passed its health check; slot a is now' \
+    && by_grub "$t/b-try.log" "$id" a 2027.03 \
+    && vm --on "$t/stick" --run 'su -s /bin/sh pipeos -c "pipeos name; pipeos health; pipeos versions"' "$img" "$t/b-after.log" >/dev/null \
+    && grep -aq '^desk-two' "$t/b-after.log" && grep -aq '^pass' "$t/b-after.log" \
+    && grep -aq '^running   2027.03 (slot a)' "$t/b-after.log" && grep -aq '^starts    slot a' "$t/b-after.log"; then r=ok; else r=no; show "$t/b-ask.log" "$t/b-try.log" "$t/b-after.log"; fi
+row "upgraded, given a new name, and sent back: the box is on the old version again, healthy, with the new name" "$r"
 
 rm -f "$t/stick.firmware"
 if id=$(stick "$img" "$t/stick") && update "$t/stick" "$t/broken.squashfs" "$t/r-write.log" \
