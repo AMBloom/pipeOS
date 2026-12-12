@@ -1,6 +1,7 @@
 # The core
 
-Status: **draft for review** (issue #385). Nothing here is built.
+Status: **accepted, open to change in review** (#385, decided 2026-12-10).
+Each part is built when its issue is worked; `README.md` says what is there.
 
 The core is what every box runs and what the reliability promise covers. If a
 thing is not on this list it is an add-on, a lab tool, or gone. A single box
@@ -143,6 +144,23 @@ Web layer (`overlay/usr/local/share/pipeos/web`, 14,251 lines):
 
 Each carried file is checked against the known defects of the frozen version
 (#406 to #420) before it lands, and gets a test for any that touch it.
+
+### Leftovers of removed features
+
+`next` started empty and none of today's code is brought in as code, so a
+leftover cannot arrive by itself. It can arrive when a part is rewritten from
+today's code as its reference. These are the ones known in today's version,
+each with what removes it:
+
+| Leftover today | Removed by |
+|---|---|
+| `prompt()` and `alert()` dialogs in the page | the pages are rebuilt on the style guide (#423) |
+| The card's `WOL=` and `BLINK=` fields, which outlived their services; `pipeos card set` taking a key it does not know | the card is dropped; settings replace it |
+| Lab-only timed jobs that wake on every box (`pipeos-gc`, `pipeos-worksweep`, `pipeos-checkout-refresh`, `pipebox-report`) | dropped, in the list of timed jobs above |
+| The same setting offered in two or three places | the Services page is folded into settings (section 3), and a command is never a second way to do a thing (section 4) |
+| The health check's "went down" line about a service that is gone | the health check is rebuilt (#394) |
+| The USB test VM never mounting the data volume | `scripts/check-start` starts the real image with its data volume mounted and written |
+| The in-memory working set losing disk copies after a partial start | rebuilt with #413 fixed |
 
 ## 6. Packages
 
