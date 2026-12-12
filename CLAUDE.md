@@ -31,8 +31,8 @@ belongs to the whole repository, not to a branch.
   row that starts a virtual machine says what it costs in its pull request.
 - **Before every push: `sh scripts/ci.sh`.** It runs the checks the change
   can reach: a check says what it depends on in an `# inputs:` line, and is
-  skipped when nothing there differs from `next`. A check without that line
-  always runs, and `sh scripts/ci.sh --all` runs every one
+  skipped when neither it nor anything there differs from `next`. A check
+  without that line always runs, and `sh scripts/ci.sh --all` runs every one
   (`scripts/check-ci` holds the rules). A push goes up only when that run
   passes here.
 - GitHub runs the same script on each pull request, with virtual machines
@@ -41,6 +41,10 @@ belongs to the whole repository, not to a branch.
   builder is a small machine, and a race only a slow machine loses has
   failed there after passing here (2026-12-11); to try for one here:
   `PIPEOS_NO_KVM=1 taskset -c 0 sh scripts/ci.sh --all`.
+- `scripts/check-image` and `scripts/check-start` are the slow ones, and a
+  change to the programs alone (`crates/`) does not reach them. After a
+  change to how `pipeosd` updates, goes back or meets its slots, run
+  `TMPDIR=$PWD/target/tmp sh scripts/check-start` here before the push.
 - Every merge into `next` gets a run of every check. A failed run on `next`
   is put right before anything else is merged.
 - A branch that passed and is then rebased onto `next`, or merged with it,
