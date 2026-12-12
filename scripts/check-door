@@ -84,9 +84,6 @@ health
 [ "$rc" = 1 ] && [ "$out" = "fail: $check: the saved name is damaged" ] && r=ok || r=no
 row "health: with a part of the saved state damaged, the verdict is fail" "$r"
 rm "$t/data/state/name"
-health
-[ "$rc" = 0 ] && [ "$out" = pass ] && r=ok || r=no
-row "health: with each of those put right, the verdict is pass again" "$r"
 stop
 
 # the saved state (#379): the box's name

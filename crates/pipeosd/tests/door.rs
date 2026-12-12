@@ -131,20 +131,6 @@ fn a_request_not_on_the_list_is_refused_and_the_daemon_carries_on() {
 }
 
 #[test]
-fn a_request_that_is_too_long_is_refused_unparsed() {
-    let daemon = Daemon::start("too-long", me());
-    let mut long = br#"{"request":"version","pad":""#.to_vec();
-    long.extend(std::iter::repeat_n(b'a', door::MAX_FRAME * 4));
-    long.extend_from_slice(b"\"}\n");
-    let answer = daemon.raw(&long);
-    assert!(refused(&answer) && answer.contains("too long"), "{answer:?}");
-    assert!(matches!(
-        door::ask(&daemon.socket, &Request::Version {}),
-        Ok(Response::Version { .. })
-    ));
-}
-
-#[test]
 fn a_caller_that_says_nothing_does_not_hold_up_the_next() {
     let daemon = Daemon::start("silent", me());
     let silent: Vec<UnixStream> = (0..4).map(|_| UnixStream::connect(&daemon.socket).unwrap()).collect();

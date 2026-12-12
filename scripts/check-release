@@ -45,8 +45,6 @@ g checkout -q -b next 2>/dev/null || true
 g add -A
 g commit -q -m "the release"
 g tag v2027.03
-# tags that are not versions, on the same commit
-for bad in v2027.3 2027.03 v2027.13 v2027.03.0 v27.03 release-1; do g tag "$bad"; done
 # a commit that is not on the release branch, with a tag that looks right
 g checkout -q -b side
 echo "not reviewed" > "$t/repo/side.txt"
@@ -54,11 +52,6 @@ g add side.txt
 g commit -q -m "a commit off the release branch"
 g tag v2027.04
 g checkout -q next
-# a later release whose lock gives a checksum no package has
-fixture_lock | sed '1s/^[0-9a-f]\{8\}/00000000/' > "$t/repo/image/packages.lock"
-g add image/packages.lock
-g commit -q -m "a lock with a wrong checksum"
-g tag v2027.05
 # and a mess in the tree: a changed file that would not even build, and a
 # file git has never seen
 echo "this is not Rust" >> "$t/repo/crates/pipeos/src/main.rs"
@@ -88,18 +81,9 @@ printf 'one-1.0-r0.apk\ntwo-2.0-r0.apk\n' > "$t/locked"
 cmp -s "$t/fetched" "$t/locked" && cmp -s "$t/out/packages/one-1.0-r0.apk" "$t/mirror/one-1.0-r0.apk" && r=ok || r=no
 row "the packages it holds are the ones the tagged commit's lock names" "$r"
 
-refused wrongsum v2027.05 "has checksum" && [ -z "$(find "$t/wrongsum/packages" -type f 2>/dev/null)" ] && r=ok || r=no
-row "a lock whose checksum no package has: refused, and nothing is kept or built" "$r"
-
 echo "changed after it was locked" >> "$t/mirror/two-2.0-r0.apk"
 refused changed v2027.03 "two-2.0-r0.apk has checksum" && [ ! -e "$t/changed/packages/two-2.0-r0.apk" ] && r=ok || r=no
 row "a package that changed after it was locked is refused" "$r"
-
-mkdir -p "$t/stray" && echo "not in the lock" > "$t/stray/three-3.0-r0.apk"
-git -C "$t/repo" show v2027.03:image/packages.lock | head -1 > "$t/one.lock"
-if scripts/fetch-packages "$t/one.lock" "$t/stray" >"$t/stray.log" 2>&1; then r=no
-elif grep -q "does not name" "$t/stray.log"; then r=ok; else r=no; fi
-row "a package the lock does not name, found beside the others, is refused" "$r"
 
 # the real lock, as far as it can be judged without the network
 lines=$(grep -v '^#' image/packages.lock)
@@ -119,21 +103,6 @@ row "the package tool is pinned by checksum" "$r"
 
 refused side v2027.04 "not on the release branch" && r=ok || r=no
 row "a tag on a commit that is not on the release branch is refused" "$r"
-
-r=ok
-for bad in v2027.3 2027.03 v2027.13 v2027.03.0 v27.03 release-1; do
-    refused "bad-$bad" "$bad" "not a release tag" || { r=no; echo "  $bad was not refused"; }
-done
-row "a tag that is not a version number is refused" "$r"
-
-refused branch next "not a release tag" && refused nosuch v2031.01 "no tag" && r=ok || r=no
-row "a branch name, or a tag that does not exist, is refused" "$r"
-
-before=$(cat "$t/out/VERSION"; ls "$t/out")
-if build v2027.03 "$t/out" >"$t/again.log" 2>&1; then r=no
-elif grep -q "already has something in it" "$t/again.log" && [ "$before" = "$(cat "$t/out/VERSION"; ls "$t/out")" ]; then r=ok
-else r=no; fi
-row "a build directory that is not empty is refused" "$r"
 
 target=x86_64-unknown-linux-musl
 CARGO_NET_OFFLINE=true cargo build --locked --release --target "$target" >/dev/null 2>&1

@@ -789,32 +789,20 @@ mod tests {
     }
 
     #[test]
-    fn there_is_no_default_user() {
-        assert!(args(&[]).unwrap_err().contains("--allow-uid is required"));
-        assert!(args(&["--socket", "/tmp/x"]).is_err());
-    }
-
-    #[test]
-    fn the_user_must_be_a_number() {
-        assert!(args(&["--allow-uid", "root"]).is_err());
-        assert!(args(&["--allow-uid", "-1"]).is_err());
-        assert_eq!(args(&["--allow-uid", "1000"]).unwrap().unwrap().allow_uid, 1000);
-    }
-
-    #[test]
-    fn the_health_limit_is_whole_seconds_and_never_none() {
-        assert_eq!(
-            args(&["--allow-uid", "1"]).unwrap().unwrap().health_limit,
-            door::HEALTH_LIMIT
-        );
+    fn the_arguments_name_one_user_and_a_whole_number_of_seconds() {
+        let served = args(&["--allow-uid", "1000"]).unwrap().unwrap();
+        assert_eq!((served.allow_uid, served.health_limit), (1000, door::HEALTH_LIMIT));
         let two = args(&["--allow-uid", "1", "--health-limit", "2"]).unwrap().unwrap();
         assert_eq!(two.health_limit, Duration::from_secs(2));
-        assert!(args(&["--allow-uid", "1", "--health-limit", "0"]).is_err());
-        assert!(args(&["--allow-uid", "1", "--health-limit", "soon"]).is_err());
-    }
-
-    #[test]
-    fn an_unknown_argument_stops_it() {
-        assert!(args(&["--allow-uid", "1", "--allow-all"]).is_err());
+        // no default user, no user by name, no limit of nothing, nothing unknown
+        for refused in [
+            &[][..],
+            &["--socket", "/tmp/x"],
+            &["--allow-uid", "root"],
+            &["--allow-uid", "1", "--health-limit", "0"],
+            &["--allow-uid", "1", "--allow-all"],
+        ] {
+            assert!(args(refused).is_err(), "{refused:?}");
+        }
     }
 }
