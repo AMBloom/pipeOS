@@ -170,6 +170,14 @@ first of these that fits:
 | `good` | `try` set, not handed over | The power went between the two writes; nothing was tried | `try` is cleared and the update is recorded as interrupted. It is not resumed: the Owner asks again |
 | neither `good` nor `try` | anything | GRUB's file was damaged and GRUB fell back to slot A | GRUB's file is rewritten from the copy and the box restarts into `good`. The saved state is not touched from the wrong slot |
 
+- **With no copy to read** (#495): the data volume is not mounted, or
+  cannot be written. A version in that state cannot know whether it is being
+  tried, and can give no verdict. It reads GRUB's file alone: if that says
+  the box starts from the other slot, GRUB started this one to try it and
+  has already cleared its `try`, so the box restarts and GRUB starts the
+  other. The old version then finds the third line of the table. If GRUB's
+  file cannot be read either, or names this slot, the box stays up and its
+  health check fails.
 - **One repair, not a loop.** The copy counts a repair that was followed by
   another start from the wrong slot. After one, the box stays up where it
   is, and the health check fails and says GRUB's file cannot be written.

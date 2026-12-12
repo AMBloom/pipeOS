@@ -468,6 +468,22 @@ fn meet_slots(settings: &Settings) -> Option<boot::Start> {
     let stick = own_stick(settings).ok()?;
     if let Err(why) = health::data_volume_is_mounted(&places(settings)) {
         eprintln!("pipeosd: slots: not looked at: {why}");
+        // Without the copy this version cannot know whether it is being
+        // tried, and can give no verdict. GRUB's file can still say that
+        // the box starts from the other slot: then GRUB started this one to
+        // try it, has cleared its `try`, and starts the other one next. A
+        // version that cannot use its data volume is not one to stay on.
+        let running = stick.started.slot;
+        if let Ok(Ok(grub)) = with_grub_file(settings, &stick, release::grubenv::read)
+            && let Some(good) = grub.slot("good")
+            && good != running
+        {
+            restart(&format!(
+                "this version cannot use its data volume, and the box starts from slot {}, not slot {}",
+                good.letter(),
+                running.letter()
+            ));
+        }
         return None;
     }
     let path = boot::copy_path(&settings.data_volume);
