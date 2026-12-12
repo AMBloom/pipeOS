@@ -330,6 +330,9 @@ lives on the data volume.**
   rule applies from how it was started: a version gone back to on purpose is
   itself being tried, and one that is back because the update did not last
   is not.
+- Neither rule may lower the highest version-list number the box has
+  accepted (section 5, #456). When that number is built it is kept where
+  the copy of the slot words is, outside what is copied and put back.
 - **The rule for whoever changes a format:** add, do not alter. A new field
   that an old version ignores does not need a new format number, and then
   going back loses nothing. A new number is for a change an old version would
