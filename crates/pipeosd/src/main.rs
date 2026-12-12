@@ -148,7 +148,7 @@ fn serve(settings: Settings) -> io::Result<()> {
     // from the wrong slot the saved state is not touched: this may be an
     // older version than the one that last wrote it
     if !matches!(start, Some(boot::Start::WrongSlot | boot::Start::WrongSlotAgain)) {
-        meet_saved_state(&settings);
+        meet_saved_state(&settings, after_rejected_update(start.as_ref()));
     }
     let listener = listen(&settings.socket)?;
     eprintln!(
@@ -315,12 +315,28 @@ fn restart(why: &str) {
     }
 }
 
+/// Whether a saved state that a newer version wrote was written by one that
+/// was tried and rejected, and not by one the Owner went back from
+/// (`docs/boot-and-update.md` section 7). That is the start after an update
+/// that did not last; and an ordinary start too, because if the power went
+/// while the saved state was being put back, the next start is an ordinary
+/// one with the newer version's state still there. A version gone back to
+/// on purpose is being tried at its first start, which is neither.
+fn after_rejected_update(start: Option<&boot::Start>) -> bool {
+    match start {
+        Some(boot::Start::DidNotLast(trying)) => trying.purpose == boot::Purpose::Update,
+        Some(boot::Start::Ordinary) => true,
+        _ => false,
+    }
+}
+
 /// Lets this version meet the saved state, once, before anything is asked:
 /// a newer version copies it and upgrades it, an older one going back takes
-/// from the copy what it cannot read. A build that is not a release has no
-/// version to compare and leaves the state alone; so does a box whose data
-/// volume is not mounted, which the health verdict reports.
-fn meet_saved_state(settings: &Settings) {
+/// from the copy what it cannot read, and an older one that is back because
+/// the newer was rejected puts the whole copy back. A build that is not a
+/// release has no version to compare and leaves the state alone; so does a
+/// box whose data volume is not mounted, which the health verdict reports.
+fn meet_saved_state(settings: &Settings, after_rejected: bool) {
     let Some(running) = release::Version::built_as() else {
         return;
     };
@@ -328,7 +344,13 @@ fn meet_saved_state(settings: &Settings) {
         eprintln!("pipeosd: the saved state was not looked at: {why}");
         return;
     }
-    match state::State::at(&settings.state_dir).arrive(running, state::PARTS) {
+    let state = state::State::at(&settings.state_dir);
+    let arrival = if after_rejected {
+        state.arrive_after_rejected(running, state::PARTS)
+    } else {
+        state.arrive(running, state::PARTS)
+    };
+    match arrival {
         Ok(arrival) => {
             if let Some(copy) = &arrival.copied_to {
                 eprintln!(
@@ -342,6 +364,11 @@ fn meet_saved_state(settings: &Settings) {
             for part in &arrival.taken_from_copy {
                 eprintln!(
                     "pipeosd: saved state: the {part} was taken from the copy; changes since the update are lost"
+                );
+            }
+            for part in &arrival.put_back {
+                eprintln!(
+                    "pipeosd: saved state: the {part} was put back as it was before the update; changes made while the new version was tried are lost"
                 );
             }
             for part in &arrival.unreadable {
@@ -789,6 +816,30 @@ mod tests {
 
     fn args(list: &[&str]) -> Result<Option<Settings>, String> {
         parse_args(list.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn only_a_start_after_an_update_that_did_not_last_puts_the_saved_state_back() {
+        let trying = |purpose| boot::Trying {
+            slot: "b".into(),
+            version: "2027.04".into(),
+            purpose,
+            handed_over: true,
+        };
+        let update = trying(boot::Purpose::Update);
+        let go_back = trying(boot::Purpose::GoBack);
+        assert!(after_rejected_update(Some(&boot::Start::DidNotLast(update.clone()))));
+        // the power went while it was being put back
+        assert!(after_rejected_update(Some(&boot::Start::Ordinary)));
+        for on_purpose in [
+            None,
+            Some(boot::Start::Trial(go_back.clone())),
+            Some(boot::Start::Trial(update)),
+            Some(boot::Start::DidNotLast(go_back)),
+            Some(boot::Start::NoCopy),
+        ] {
+            assert!(!after_rejected_update(on_purpose.as_ref()), "{on_purpose:?}");
+        }
     }
 
     #[test]

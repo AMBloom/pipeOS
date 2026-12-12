@@ -100,12 +100,7 @@ stop
 
 # two versions of pipeosd meet the same saved state (#379): the newer one
 # copies it first, and the older one, coming back, finds the name it can
-# still read. Built as releases are, with the version given to the build.
-as_version() { # as_version VERSION: a pipeosd that says it is VERSION
-    PIPEOS_VERSION=$1 CARGO_NET_OFFLINE=true CARGO_TARGET_DIR=$PWD/target/versions \
-        cargo build --locked --release --target "$target" -p pipeosd >/dev/null 2>&1
-    cp "$PWD/target/versions/$target/release/pipeosd" "$t/pipeosd-$1"
-}
+# still read. Built as releases are (as_version in scripts/door-stand-ins).
 meet() { # meet VERSION [NAME]: start that pipeosd on the saved state, ask or give the name, stop it
     version=$1; shift
     "$t/pipeosd-$version" --allow-uid "$(id -u)" --socket "$t/door.sock" --data-volume "$t/data" --mounts "$t/mounts" 2>"$t/meet.log" &

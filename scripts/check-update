@@ -141,6 +141,32 @@ stop
     && ! echo "$out" | grep -q '^waiting' && r=ok || r=no
 row "back on the old version, nothing is waiting any more, and versions says which was rejected and why" "$r"
 
+# the saved state after a rejected update (#375): two real versions. The
+# newer one meets the saved state and the box's name is changed while it is
+# being tried; it does not stay up; the older one, started next, has
+# everything as it was before the update
+as_version 2027.03; as_version 2027.04
+rm -rf "$t/data/state" "$t/data/system"
+cp "$made/good-a" "$grubenv"
+pipeosd=$t/pipeosd-2027.03; on_slot a
+ask name desk
+stop
+before=$(cat "$t/data/state/name")
+set_trial true
+pipeosd=$t/pipeosd-2027.04; start "$(id -u)"
+ask name renamed; ask name; while_tried=$out
+stop
+pipeosd=$t/pipeosd-2027.03; on_slot a
+ask name; name=$out
+ask versions
+stop
+unset pipeosd
+[ "$while_tried" = renamed ] && [ "$name" = desk ] && [ "$(cat "$t/data/state/name")" = "$before" ] \
+    && [ "$(cat "$t/data/state/version")" = 2027.03 ] && [ ! -e "$t/data/state/before-2027.04" ] \
+    && grep -q "saved state: the name was put back as it was before the update" "$t/daemon.log" \
+    && echo "$out" | grep -q '^tried     2027.04: rejected: it was started and did not stay up' && r=ok || r=no
+row "after a version is tried and rejected, the older one has the saved state as it was before the update: a name changed while it was tried is the old name again" "$r"
+
 set_trial false
 on_slot a
 ask versions
