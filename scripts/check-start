@@ -160,10 +160,11 @@ row "with GRUB's settings file filled with noise, GRUB starts slot a" "$r"
 # an update from a file, on a whole stick (#374, #375): the box writes the
 # other slot and sets it to be tried; GRUB starts it once; the new version
 # gives its own health verdict
-update() { # update STICK FILE LOG: on the stick, started from slot a, update to the image in FILE
-    vm --on "$1" --decoy "$2" --run 'for d in /dev/sd?; do [ "$(head -c 4 "$d")" = hsqs ] && from=$d; done
-head -c '"$(stat -c %s "$2")"' "$from" > /run/new.img && chmod 0644 /run/new.img
-su -s /bin/sh pipeos -c "pipeos health && pipeos update /run/new.img"' "$img" "$3" >/dev/null
+update() { # update STICK FILE LOG [options]: on the stick, started from slot a, update to the image in FILE
+    u_stick=$1 u_file=$2 u_log=$3; shift 3
+    vm --on "$u_stick" --decoy "$u_file" "$@" --run 'for d in /dev/sd?; do [ "$(head -c 4 "$d")" = hsqs ] && from=$d; done
+head -c '"$(stat -c %s "$u_file")"' "$from" > /run/new.img && chmod 0644 /run/new.img
+su -s /bin/sh pipeos -c "pipeos health && pipeos update /run/new.img"' "$img" "$u_log" >/dev/null
 }
 versions() { vm --on "$1" --run 'su -s /bin/sh pipeos -c "pipeos versions"' "$img" "$2" >/dev/null; }
 rm -f "$t/stick.firmware"
@@ -194,6 +195,22 @@ if id=$(stick "$img" "$t/stick") && update "$t/stick" "$t/broken.squashfs" "$t/r
     && grep -aq '^tried     2027.04: rejected: it was started and did not stay up' "$t/r-after.log" \
     && grep -aq '^starts    slot a' "$t/r-after.log"; then r=ok; else r=no; show "$t/r-write.log" "$t/r-try.log" "$t/r-after.log"; fi
 row "a box updated to a version that cannot start is back on the old one by itself, and says which was rejected and why" "$r"
+
+# a power cut while the slot is written (#374): the machine is stopped at
+# the line pipeosd prints before the first byte, and the stick is a slow one,
+# 8 MB a second, so that the write is still going then on any machine. The
+# slot must not be whole, or the cut came too late to show anything
+rm -f "$t/stick.firmware"
+slot_b_is() { # slot_b_is FILE: the stick's slot b begins with all of FILE
+    at=$(locked sbin/sfdisk -d "$t/stick" | sed -n 's/^.*3 : start= *\([0-9]*\),.*$/\1/p')
+    dd if="$t/stick" bs=512 skip="$at" status=none 2>/dev/null | cmp -s -n "$(stat -c %s "$1")" - "$1"
+}
+if stick "$img" "$t/stick" >/dev/null && update "$t/stick" "$next" "$t/c-cut.log" --write-rate 8 --until 'pipeosd: update: writing slot b' \
+    && ! slot_b_is "$next" \
+    && vm --on "$t/stick" --run 'su -s /bin/sh pipeos -c "pipeos health && pipeos versions"' "$img" "$t/c-after.log" >/dev/null \
+    && grep -aq '^pass' "$t/c-after.log" && grep -aq '^starts    slot a' "$t/c-after.log" \
+    && ! grep -aq '^waiting' "$t/c-after.log"; then r=ok; else r=no; show "$t/c-cut.log" "$t/c-after.log"; fi
+row "a power cut while the new version is being written leaves the box starting the version it was running, healthy, with nothing waiting" "$r"
 
 # a version that starts and is not healthy (#375): the whole real system,
 # with pipeosd told to keep the saved state where no directory can be made,

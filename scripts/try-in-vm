@@ -43,9 +43,13 @@
 #   --decoy FILE        attach FILE as another USB stick, ahead of the box's
 #   --append WORDS      more words for the kernel command line
 #   --until REGEX       the line to wait for (default: the system's own
-#                       init has started)
+#                       init has started). With --run, the machine is
+#                       stopped at this line whatever the command has done
+#                       by then: that is a power cut at that point
 #   --until-restart     wait for the machine to restart instead; QEMU is
 #                       told to stop at a restart
+#   --write-rate MB     the stick takes this many MB a second when written
+#                       to, as a slow one does (default: as fast as it can)
 #   --deadline SECONDS  how long to wait (default 300)
 #   --memory MB         the machine's memory (default 2048)
 #
@@ -66,7 +70,7 @@
 # and with this machine's otherwise.
 set -eu
 PATH=$PATH:/usr/sbin:/sbin
-slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='OpenRC .* is starting up' restart=no deadline=300 memory=2048
+slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='' restart=no rate='' deadline=300 memory=2048
 image='' log=''
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -80,6 +84,7 @@ while [ $# -gt 0 ]; do
         --append) append=$2; shift 2 ;;
         --until) until=$2; shift 2 ;;
         --until-restart) restart=yes; shift ;;
+        --write-rate) rate=$2; shift 2 ;;
         --deadline) deadline=$2; shift 2 ;;
         --memory) memory=$2; shift 2 ;;
         -*) echo "try-in-vm: unknown option $1" >&2; exit 2 ;;
@@ -96,7 +101,12 @@ no() { echo "try-in-vm: $*" >&2; exit 2; }
 case $slot in a) number=2 ;; b) number=3 ;; *) no "--slot is a or b" ;; esac
 [ -n "$stick" ] || [ -s "$image" ] || no "$image is not an image"
 [ -z "$run" ] || [ -z "$stick" ] || no "--run is not for --stick: GRUB loads the start-up image there"
-[ -z "$run" ] || until='^pipeos-test: end [0-9]+'
+# a line asked for is the line waited for; otherwise the command's end, or
+# the system's own init
+cut=no
+if [ -n "$until" ]; then [ -z "$run" ] || cut=yes
+elif [ -n "$run" ]; then until='^pipeos-test: end [0-9]+'
+else until='OpenRC .* is starting up'; fi
 command -v qemu-system-x86_64 >/dev/null || no "qemu-system-x86_64 is not installed"
 
 t=$(mktemp -d)
@@ -213,14 +223,14 @@ if [ -n "$decoy" ]; then
 fi
 # the firmware is told which stick to start; a kernel QEMU loads itself needs no telling
 if [ -n "$stick" ]; then first=,bootindex=0; else first=''; fi
-set -- "$@" -drive "if=none,id=stick,format=raw,file=$own" -device "usb-storage,bus=usb.0,drive=stick$first"
+set -- "$@" -drive "if=none,id=stick,format=raw,file=$own${rate:+,throttling.bps-write=$((rate * 1048576))}" -device "usb-storage,bus=usb.0,drive=stick$first"
 : > "$log"
 qemu-system-x86_64 "$@" 2> "$t/qemu.err" &
 qemu=$!
 
 while :; do
     if [ "$restart" = no ] && grep -Eq -e "$until" "$log"; then
-        [ -z "$run" ] || grep -q '^pipeos-test: end 0' "$log" || exit 4
+        [ -z "$run" ] || [ "$cut" = yes ] || grep -q '^pipeos-test: end 0' "$log" || exit 4
         exit 0
     fi
     if ! kill -0 "$qemu" 2>/dev/null; then

@@ -227,6 +227,19 @@ A power cut at any step leaves the box able to start the version it was
 running: until step 7 the `good` slot is the old one and nothing has written
 to it.
 
+| The cut falls | The next start | Shown by |
+|---|---|---|
+| while the slot is written | An ordinary start of the old version. Nothing was tried, and the next update writes over the part of an image | `scripts/check-start`, in a virtual machine |
+| after the copy says `try`, before GRUB's file does | The update is dropped and recorded as interrupted | `scripts/check-update` |
+| while GRUB's file is written | GRUB cannot read it and starts slot A; `pipeosd` rewrites it from the copy, and restarts if slot A is not `good` | `scripts/check-start` (GRUB), `scripts/check-update` (the repair) |
+| while the new version starts | The old version starts, and records that the new one did not stay up | `scripts/check-update` |
+| after the pass, before GRUB's file says so | One repair, one restart, and the box is on the new version | `scripts/check-update` |
+
+In a virtual machine a power cut is the machine stopped at once: what the
+system had not yet sent to the stick is gone. What a real stick leaves
+behind when it loses power in the middle of a write is on the hardware list
+(section 10).
+
 ### What makes step 8 happen
 
 Getting back needs a restart, and three things provide one:
