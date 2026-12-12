@@ -95,8 +95,9 @@ second way to do a thing.
   and `secrets`, `backup`, `share` (today `nas`), `user`, `updates`, `cluster`.
 - **Dropped, replaced by slots and whole versions:** `selfupdate`, `flash`,
   `sync-media`, `pkg`, `snapshot`, `rollback`, `known-good`, `baseline`,
-  `save`, `diff`.
-- **Development boxes only, clearly marked (#378):** `deploy-overlay`.
+  `save`, `diff`, `deploy-overlay`. A deploy of single files is not offered
+  on any box (#378, decided 2026-12-12): a development box is updated like
+  every other, from an image file with `pipeos update FILE`.
 - **Dropped with their feature:** `card`, `work`, `lan`, `assistant`,
   `watchdog`, `firewall`, `unclaim`.
 
