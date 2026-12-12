@@ -77,15 +77,44 @@ on_slot a; stop
 cmp -s "$grubenv" "$made/good-a-try-cleared" && grep -q "GRUB's settings file was put right from the copy" "$t/daemon.log" && r=ok || r=no
 row "GRUB's settings file filled with noise is written again from the copy, as grub-editenv would write it" "$r"
 
-# going back (#377): the other slot is tried as it is, and nothing is written
+# going back (#377): only to the version this box ran before, which it
+# knows from having kept the one it is on; asked without --yes, it says what
+# would happen and does nothing
+# an update is kept: the box was on slot b, and slot a, being tried, passes
+# its health check. Slot b still holds the version it ran until now
 export MOUNT_SAYS=2027.03
-fresh a
+rm -rf "$t/data/system" "$t/restarts"; mkdir -p "$t/data/system"
+echo '{"format":1,"good":"b","trying":{"slot":"a","version":"2027.04","purpose":"update","handed-over":true},"repairs":0}' > "$t/data/system/slots"
+cp "$made/good-b-try-cleared" "$grubenv"
+on_slot a
+kept='{"format":1,"good":"a","trying":null,"repairs":0,"previous":{"slot":"b","version":"2027.03"}}'
+i=0; until [ "$(cat "$t/data/system/slots")" = "$kept" ]; do i=$((i + 1)); [ "$i" -lt 60 ] || break; sleep 0.05; done
 before=$(sums none)
 ask go-back
+want='going back restarts this box into version 2027.03, in slot b
+nothing saved since the update would be lost
+to go back: pipeos go-back --yes'
+[ "$rc" = 0 ] && [ "$out" = "$want" ] && [ "$(cat "$t/data/system/slots")" = "$kept" ] && [ ! -e "$t/restarts" ] && r=ok || r=no
+row "go-back: after an update is kept, it names the version this box ran before and what would be lost, and changes nothing" "$r"
+ask go-back --yes
 [ "$rc" = 0 ] && [ "$out" = "going back to version 2027.03 in slot b; restarting to try it" ] && [ "$(sums none)" = "$before" ] && restarted \
-    && [ "$(cat "$t/data/system/slots")" = '{"format":1,"good":"a","trying":{"slot":"b","version":"2027.03","purpose":"go-back","handed-over":true},"repairs":0}' ] \
+    && [ "$(cat "$t/data/system/slots")" = '{"format":1,"good":"a","trying":{"slot":"b","version":"2027.03","purpose":"go-back","handed-over":true},"repairs":0,"previous":{"slot":"b","version":"2027.03"}}' ] \
     && cmp -s "$grubenv" "$made/good-a-try-b" && r=ok || r=no
-row "go-back: the other slot is set to be tried once and the box restarts; no partition of either disk is written" "$r"
+row "go-back --yes: the other slot is set to be tried once and the box restarts; no partition of either disk is written" "$r"
+stop
+# an update writes over that slot: what it held is no longer there to go
+# back to, whatever becomes of the update
+echo "$kept" > "$t/data/system/slots"; rm -f "$t/restarts"
+cp "$made/good-a" "$grubenv"
+export MOUNT_SAYS=2027.05
+on_slot a
+ask update "$t/image"; said=$rc
+stop
+on_slot a
+ask go-back --yes
+[ "$said" = 0 ] && [ "$rc$out" = '1pipeos: refused: there is no version to go back to: slot b does not hold one this box ran and kept' ] \
+    && [ "$(cat "$t/data/system/slots")" = '{"format":1,"good":"a","trying":null,"repairs":0}' ] && r=ok || r=no
+row "go-back: once an update has written over the other slot, there is no version to go back to" "$r"
 stop
 unset MOUNT_SAYS
 

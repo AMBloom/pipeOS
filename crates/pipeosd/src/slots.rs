@@ -92,7 +92,11 @@ impl Stick {
     /// Before a byte is written the file must begin as a system image and
     /// fit the slot. A slot whose bytes, read back, are not the file's is
     /// an error, and its beginning is wiped so that it cannot be started.
-    pub fn write_idle(&self, file: &Path) -> Result<Slot, String> {
+    ///
+    /// `before_writing` is called once the file has been found fit to
+    /// write and before the first byte goes to the slot: from then on the
+    /// slot no longer holds what it held.
+    pub fn write_idle(&self, file: &Path, before_writing: impl FnOnce() -> Result<(), String>) -> Result<Slot, String> {
         let idle = self.started.slot.other();
         let number = match idle {
             Slot::A => 2,
@@ -114,6 +118,7 @@ impl Stick {
                 idle.letter()
             ));
         }
+        before_writing()?;
         image.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
         slot.seek(SeekFrom::Start(0)).map_err(at)?;
         io::copy(&mut Read::by_ref(&mut image).take(size), &mut slot).map_err(at)?;
@@ -247,7 +252,7 @@ mod tests {
         let (sys, dev) = machine("idle", &[("sda", "aaaa")], 3 * CHUNK);
         let file = image(&dev, 2 * CHUNK + 777);
         let on_a = stick(&sys, &dev, "aaaa", Slot::A);
-        assert_eq!(on_a.write_idle(&file).unwrap(), Slot::B);
+        assert_eq!(on_a.write_idle(&file, || Ok(())).unwrap(), Slot::B);
         let written = fs::read(dev.join("sda3")).unwrap();
         assert_eq!(written[..2 * CHUNK + 777], fs::read(&file).unwrap()[..]);
         assert!(
@@ -257,7 +262,7 @@ mod tests {
         assert_eq!(fs::read(dev.join("sda2")).unwrap(), vec![2; 3 * CHUNK]);
 
         let on_b = stick(&sys, &dev, "aaaa", Slot::B);
-        assert_eq!(on_b.write_idle(&file).unwrap(), Slot::A);
+        assert_eq!(on_b.write_idle(&file, || Ok(())).unwrap(), Slot::A);
         assert_eq!(
             fs::read(dev.join("sda3")).unwrap(),
             written,
@@ -272,7 +277,7 @@ mod tests {
         let file = image(&dev, 4096);
         let ours = stick(&sys, &dev, "ours", Slot::A);
         assert_eq!(ours.partition(4).unwrap(), dev.join("sdb4"));
-        ours.write_idle(&file).unwrap();
+        ours.write_idle(&file, || Ok(())).unwrap();
         for number in 1..=4u8 {
             let theirs = fs::read(dev.join(format!("sda{number}"))).unwrap();
             assert_eq!(theirs, vec![number; CHUNK]);
@@ -287,15 +292,21 @@ mod tests {
         let on_a = stick(&sys, &dev, "aaaa", Slot::A);
         let not_one = dev.join("notes");
         fs::write(&not_one, b"some text, not an image").unwrap();
-        assert!(on_a.write_idle(&not_one).unwrap_err().contains("is not a system image"));
+        // and what is done before the first byte is written is not done
+        let never = || -> Result<(), String> { panic!("a refused file got as far as being written") };
+        assert!(
+            on_a.write_idle(&not_one, never)
+                .unwrap_err()
+                .contains("is not a system image")
+        );
         let too_big = image(&dev, CHUNK + 1);
-        assert!(on_a.write_idle(&too_big).unwrap_err().contains("slot b holds"));
-        assert!(on_a.write_idle(&dev.join("missing")).is_err());
+        assert!(on_a.write_idle(&too_big, never).unwrap_err().contains("slot b holds"));
+        assert!(on_a.write_idle(&dev.join("missing"), || Ok(())).is_err());
         assert_eq!(fs::read(dev.join("sda3")).unwrap(), vec![3; CHUNK]);
 
         let gone = stick(&sys, &dev, "bbbb", Slot::A);
         assert!(
-            gone.write_idle(&image(&dev, 4096))
+            gone.write_idle(&image(&dev, 4096), || Ok(()))
                 .unwrap_err()
                 .contains("no disk with the ID")
         );

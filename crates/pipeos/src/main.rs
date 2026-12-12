@@ -16,8 +16,11 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
   update FILE update to the system image in FILE: write it to the slot
               this box is not running from, read it back, and restart to
               try it once
-  go-back     restart into the version this box ran before, in the other
-              slot, and stay on it if it is healthy
+  go-back     say which version this box ran before, and what going back
+              to it would lose; nothing is changed
+  go-back --yes
+              restart into that version, in the other slot, and stay on
+              it if it is healthy
   versions    the version running, the slot this box starts from, and
               what became of the versions that were tried
   name        this box's name
@@ -46,6 +49,7 @@ fn main() -> ExitCode {
     let mut socket = PathBuf::from(door::DEFAULT_SOCKET);
     let mut command = None;
     let mut new_name = None;
+    let mut yes = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -57,6 +61,7 @@ fn main() -> ExitCode {
                 println!("{USAGE}");
                 return ExitCode::SUCCESS;
             }
+            "--yes" if command.as_deref() == Some("go-back") => yes = true,
             _ if command.is_none() => command = Some(arg),
             _ if matches!(command.as_deref(), Some("name" | "update")) && new_name.is_none() => new_name = Some(arg),
             other => return usage(&format!("unexpected argument '{other}'")),
@@ -82,6 +87,25 @@ fn main() -> ExitCode {
                 println!("model     {}", show(model));
                 println!("serial    {}", show(serial));
                 println!("firmware  {}", show(firmware));
+                ExitCode::SUCCESS
+            }
+            Ok(other) => unexpected(other),
+            Err(e) => {
+                eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+                ExitCode::FAILURE
+            }
+        },
+        // without --yes it is only said what going back would do
+        Some("go-back") if !yes => match door::ask(&socket, &Request::GoBackPlan {}) {
+            Ok(Response::GoBackPlan { slot, version, lost }) => {
+                println!("going back restarts this box into version {version}, in slot {slot}");
+                if lost.is_empty() {
+                    println!("nothing saved since the update would be lost");
+                }
+                for part in lost {
+                    println!("the {part} would be as it was before the update: changes to it since would be lost");
+                }
+                println!("to go back: pipeos go-back --yes");
                 ExitCode::SUCCESS
             }
             Ok(other) => unexpected(other),

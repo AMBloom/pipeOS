@@ -59,8 +59,12 @@ pub enum Request {
         /// The file, as a whole path.
         file: String,
     },
-    /// Go back to the version in the other slot: set it to be tried once,
-    /// and restart.
+    /// What going back would do, for the Owner to see before saying yes:
+    /// the version this box ran before, and what would be lost. Nothing is
+    /// changed.
+    GoBackPlan {},
+    /// Go back to the version this box ran before, in the other slot: set
+    /// it to be tried once, and restart.
     GoBack {},
     /// Which version is running, which slot the box starts from, and what
     /// became of the versions that were tried.
@@ -109,6 +113,16 @@ pub enum Response {
         slot: String,
         /// The version in it.
         version: String,
+    },
+    /// The answer to [`Request::GoBackPlan`].
+    GoBackPlan {
+        /// The slot the earlier version is in, `a` or `b`.
+        slot: String,
+        /// The version in it.
+        version: String,
+        /// The parts of the saved state that would be as they were before
+        /// the update: changes made to them since would be lost.
+        lost: Vec<String>,
     },
     /// The answer to [`Request::GoBack`]: the other slot will be tried at
     /// the next start, and the box is restarting.
@@ -275,6 +289,7 @@ mod tests {
             Request::Health {},
             Request::Name {},
             Request::Versions {},
+            Request::GoBackPlan {},
             Request::GoBack {},
             Request::Update { file: "/x".into() },
             named,
