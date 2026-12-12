@@ -197,14 +197,15 @@ if id=$(stick "$img" "$t/stick") && update "$t/stick" "$t/broken.squashfs" "$t/r
 row "a box updated to a version that cannot start is back on the old one by itself, and says which was rejected and why" "$r"
 
 # a power cut while the slot is written (#374): the machine is stopped at
-# the line pipeosd prints before the first byte. The slot must not be whole,
-# or the cut came too late to show anything
+# the line pipeosd prints before the first byte, and the stick is a slow one,
+# 8 MB a second, so that the write is still going then on any machine. The
+# slot must not be whole, or the cut came too late to show anything
 rm -f "$t/stick.firmware"
 slot_b_is() { # slot_b_is FILE: the stick's slot b begins with all of FILE
     at=$(locked sbin/sfdisk -d "$t/stick" | sed -n 's/^.*3 : start= *\([0-9]*\),.*$/\1/p')
     dd if="$t/stick" bs=512 skip="$at" status=none 2>/dev/null | cmp -s -n "$(stat -c %s "$1")" - "$1"
 }
-if stick "$img" "$t/stick" >/dev/null && update "$t/stick" "$next" "$t/c-cut.log" --until 'pipeosd: update: writing slot b' \
+if stick "$img" "$t/stick" >/dev/null && update "$t/stick" "$next" "$t/c-cut.log" --write-rate 8 --until 'pipeosd: update: writing slot b' \
     && ! slot_b_is "$next" \
     && vm --on "$t/stick" --run 'su -s /bin/sh pipeos -c "pipeos health && pipeos versions"' "$img" "$t/c-after.log" >/dev/null \
     && grep -aq '^pass' "$t/c-after.log" && grep -aq '^starts    slot a' "$t/c-after.log" \
