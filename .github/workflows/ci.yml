@@ -22,9 +22,12 @@ on:
     branches: ["next"]
 
 concurrency:
-  group: ci-next-${{ github.ref }}
-  # a new push to a pull request replaces its run; a run on `next` is
-  # never cut short by the next merge
+  # A new push to a pull request replaces its run. Each merge into `next`
+  # has a group to itself, so its run is never cancelled: with one group for
+  # the branch, GitHub dropped a run that was still waiting when the next
+  # merge arrived (#505 and #510, 2026-12-12 and 13), and CLAUDE.md says
+  # every merge gets a run.
+  group: ci-next-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
