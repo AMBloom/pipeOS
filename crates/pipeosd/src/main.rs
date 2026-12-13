@@ -503,12 +503,6 @@ fn meet_slots(settings: &Settings) -> Option<boot::Start> {
     let running = stick.started.slot;
     let (start, words) = boot::at_start(running, copy.clone(), grub.as_ref());
     eprintln!("pipeosd: slots: running slot {}; {start:?}", running.letter());
-    if copy.as_ref() != Some(&words)
-        && let Err(e) = boot::write_copy(&path, &words)
-    {
-        eprintln!("pipeosd: slots: the copy could not be written: {e}");
-        return Some(start);
-    }
     let not_kept = |trying: &boot::Trying, reason: &str| {
         let entry = door::Tried {
             version: trying.version.clone(),
@@ -519,7 +513,10 @@ fn meet_slots(settings: &Settings) -> Option<boot::Start> {
             eprintln!("pipeosd: slots: what was tried could not be recorded: {e}");
         }
     };
-    let during_trial = matches!(start, boot::Start::Trial(_));
+    // What was not kept is recorded before the copy stops saying it was
+    // being tried: cut off between the two, the next start finds the copy
+    // as it was and records it then. The other way round, a power cut
+    // there left a version rejected and nothing to say so.
     match &start {
         boot::Start::DidNotLast(trying) => not_kept(trying, "it was started and did not stay up"),
         boot::Start::Interrupted(trying) => {
@@ -528,6 +525,17 @@ fn meet_slots(settings: &Settings) -> Option<boot::Start> {
                 "the update was interrupted before the restart; nothing was tried",
             );
         }
+        _ => {}
+    }
+    if copy.as_ref() != Some(&words)
+        && let Err(e) = boot::write_copy(&path, &words)
+    {
+        eprintln!("pipeosd: slots: the copy could not be written: {e}");
+        return Some(start);
+    }
+    let during_trial = matches!(start, boot::Start::Trial(_));
+    match &start {
+        boot::Start::DidNotLast(_) | boot::Start::Interrupted(_) => {}
         boot::Start::WrongSlotAgain => {
             let why = format!(
                 "it started from slot {} and should start from slot {}; GRUB's settings file was rewritten and that did not help",
