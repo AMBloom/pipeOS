@@ -23,6 +23,29 @@ request, and the reason is what gets reviewed.
 | `quote` | `serde_derive` | no, build only | Required by `serde_derive`. |
 | `syn` | `serde_derive` | no, build only | Reads Rust source for `serde_derive`. |
 | `unicode-ident` | `proc-macro2` | no, build only | Required by `proc-macro2`. |
+| `aws-lc-rs` | `crypto` | yes | The cryptography library: signatures (Ed25519, ML-DSA-87) and digests, as a Rust interface to aws-lc. Chosen on #446: no Rust implementation of ML-DSA has had an independent review. Only `crates/crypto` may name it. |
+| `aws-lc-sys` | `aws-lc-rs` | yes | aws-lc itself: C and assembly, with the Rust declarations of its functions. **The one C exception** to a core written in Rust (`docs/core.md` section 9). Compiled by the compiler `image/tools.lock` names, not the build machine's. |
+| `zeroize` | `aws-lc-rs` | yes | Wipes a secret from memory when it is no longer needed. Required by `aws-lc-rs`. |
+| `cc` | `aws-lc-sys` | no, build only | Runs the C compiler on aws-lc's source. It is told which compiler: the locked one. |
+| `cmake` | `aws-lc-sys` | no, build only | Required by `aws-lc-sys`, for its other way of building. Never run: the build sets `AWS_LC_SYS_CMAKE_BUILDER=0`. |
+| `dunce` | `aws-lc-sys` | no, build only | Tidies a path on Windows. Required by `aws-lc-sys`; does nothing on Linux. |
+| `fs_extra` | `aws-lc-sys` | no, build only | Copies directories. Required by `aws-lc-sys`, for its cmake way of building. |
+| `pkg-config` | `aws-lc-sys` | no, build only | Finds a copy of aws-lc installed on the build machine. Required by `aws-lc-sys`; never asked, so the vendored source is what is built. |
+| `jobserver` | `cc` | no, build only | Keeps `cc` to the number of compilers at once that cargo allows. |
+| `shlex` | `cc` | no, build only | Splits compiler options given as one line of text. Required by `cc`. |
+| `find-msvc-tools` | `cc` | no, build only | Finds Microsoft's compiler on Windows. Required by `cc`; does nothing on Linux. |
+| `getrandom` | `jobserver` | no, never built | Named by `jobserver` for Windows only. Cargo wants its source present all the same. |
+| `cfg-if` | `getrandom` | no, never built | Required by `getrandom`. |
+| `r-efi` | `getrandom` | no, never built | Named by `getrandom` for UEFI programs only. |
 
-Not here yet, and expected: the TLS library and aws-lc (issue #446), which
-will be the one C exception.
+`libc` is now also required by `cc` and `jobserver`, at build time.
+
+Not here yet, and expected: the TLS library (issue #446), which uses aws-lc
+through `aws-lc-rs`.
+
+## The one module
+
+Every cryptography library is named by `crates/crypto` and by no other part
+of the workspace, so all cryptography goes through that one module
+(`docs/core.md` section 9, #446). `scripts/check-libraries` holds the list
+of them and fails when another crate names one.

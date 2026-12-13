@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ scripts/door-stand-ins
+# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ scripts/door-stand-ins image/tools.lock scripts/c-compiler scripts/fetch-packages
 #
 # The two programs, end to end, as built for the box: pipeos asks pipeosd
 # through the door and prints the answer; a user who is not the allowed one

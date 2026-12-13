@@ -24,8 +24,13 @@
 # drivers image/startup/modules names, written by pipeos-cpio (crates/release),
 # which is built here and stays out of the image.
 #
+# The programs hold one library that is C (aws-lc, docs/core.md section 9).
+# It is compiled by the compiler image/tools.lock names, set out by
+# scripts/c-compiler, so the programs do not depend on this machine's.
+#
 # Leaves in OUT: source/ (the export), packages/ and tool-packages/ (the
-# locked packages), pipeos, pipeosd and pipeos-cpio, VERSION, and the image.
+# locked packages), c-compiler/, pipeos, pipeosd and pipeos-cpio, VERSION,
+# and the image.
 #
 # Two options exist for scripts/check-release, which tries this on a scratch
 # repository. A release is made with neither.
@@ -77,8 +82,8 @@ git -C "$repo" archive --format=tar "$commit" | tar -x -f - -C "$out/source"
 # the locked packages, before anything is built: a release with a package
 # that is not the reviewed one is not a release
 "$out/source/scripts/fetch-packages" "$out/source/image/packages.lock" "$out/packages"
+"$out/source/scripts/fetch-packages" "$out/source/image/tools.lock" "$out/tool-packages"
 if [ "$image" = yes ]; then
-    "$out/source/scripts/fetch-packages" "$out/source/image/tools.lock" "$out/tool-packages"
     "$out/source/scripts/fetch-packages" "$out/source/image/apk-tools" "$out/apk-tools"
     tar -xzf "$out"/apk-tools/*.apk -C "$out/apk-tools" sbin/apk.static 2>/dev/null
     mv "$out/apk-tools/sbin/apk.static" "$out/apk.static"
@@ -95,6 +100,11 @@ export PIPEOS_VERSION="$version"
 # the programs must not record where on this machine they were built
 export RUSTFLAGS="--remap-path-prefix=$out/source=/pipeos"
 target=x86_64-unknown-linux-musl
+# the C library of the core (aws-lc) is compiled by the locked compiler, not
+# this machine's
+"$out/source/scripts/c-compiler" "$out/c-compiler" "$out/tool-packages"
+# shellcheck disable=SC1091  # written by the line above
+. "$out/c-compiler/env"
 ( cd "$out/source" && cargo build --locked --release --target "$target" )
 
 for bin in pipeos pipeosd pipeos-cpio; do

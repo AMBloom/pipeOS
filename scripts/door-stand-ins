@@ -4,11 +4,15 @@
 # data volume, and the three programs pipeosd runs. Read by those checks
 # with `.`; it is not a check and does nothing by itself.
 target=x86_64-unknown-linux-musl
-CARGO_NET_OFFLINE=true cargo build --locked --release --target "$target" >/dev/null 2>&1
-bin=$PWD/target/$target/release
 t=$(mktemp -d)
 pid='' other=''
 trap 'for p in $pid $other; do kill -KILL "$p" 2>/dev/null; done; rm -rf "$t"' EXIT
+# the C library is compiled by the locked compiler, as for a release
+scripts/c-compiler "$t/c-compiler"
+# shellcheck disable=SC1091  # written by the line above
+. "$t/c-compiler/env"
+CARGO_NET_OFFLINE=true cargo build --locked --release --target "$target" >/dev/null 2>&1
+bin=$PWD/target/$target/release
 mkdir -p "$t/sys/class/dmi/id"
 printf 'ThinkCentre M920q\n' > "$t/sys/class/dmi/id/product_name"
 printf 'MJ0TEST1\n' > "$t/sys/class/dmi/id/product_serial"

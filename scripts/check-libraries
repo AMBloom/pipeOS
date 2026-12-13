@@ -5,7 +5,9 @@
 # vendor/, and is pinned by Cargo.lock; and nothing is in one of those three
 # places without being in the other two. (#436: "A written list names every
 # outside library with the reason it is allowed; CI fails on one that is not
-# listed.")
+# listed."; #446: "All cryptography in both programs goes through one module
+# of the workspace; a test fails if any other code calls a cryptography
+# library directly.")
 set -eu
 cd "$(dirname "$0")/.."
 t=$(mktemp -d)
@@ -29,6 +31,17 @@ for n in $(comm -23 "$t/locked" "$t/vendored"); do say "$n is in Cargo.lock and 
 while IFS="$(printf '\t')" read -r n why; do
     [ "${#why}" -ge 20 ] || say "$n has no reason in docs/libraries.md"
 done < "$t/rows"
+# all cryptography goes through one module: a cryptography library is named
+# by crates/crypto and by no other crate (docs/core.md section 9, #446). A
+# new one is added to this list.
+cryptography='aws-lc-rs aws-lc-sys'
+for n in $cryptography; do
+    grep -q "^$n\b" crates/crypto/Cargo.toml Cargo.toml || continue
+    for f in crates/*/Cargo.toml; do
+        [ "$f" = crates/crypto/Cargo.toml ] || ! grep -q "^$n\b" "$f" || say "$f names $n; only crates/crypto may"
+    done
+done
+grep -q '^aws-lc-rs\.workspace' crates/crypto/Cargo.toml || say "crates/crypto no longer names the cryptography library: is the list here still right?"
 # the build must not be able to fetch anything
 grep -q 'replace-with = "vendored-sources"' .cargo/config.toml || say ".cargo/config.toml does not send crates.io to vendor/"
 grep -q '^offline = true' .cargo/config.toml || say ".cargo/config.toml does not set offline"

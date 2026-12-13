@@ -56,8 +56,10 @@ belongs to the whole repository, not to a branch.
   `TMPDIR=$PWD/target/tmp`), and the Alpine packages, which are downloaded
   once into `~/.cache/pipeos/packages`. Without `/dev/kvm`, or with
   `PIPEOS_NO_KVM=1`, the machine is emulated, which is slower.
-- A build of the programs fetches nothing; the image fetches only what
-  `image/*.lock` names, each checked. A new outside library needs its source in
+- A build fetches only what `image/*.lock` names, each checked: for the
+  programs the C compiler (`scripts/c-compiler`; aws-lc, behind
+  `crates/crypto`, is C), for the image the rest. Libraries come from
+  `vendor/` alone. A new outside library needs its source in
   `vendor/` and a row with a reason in `docs/libraries.md`
   (`scripts/check-libraries`).
 - The toolchain is the one in `rust-toolchain.toml`; changing it is its own

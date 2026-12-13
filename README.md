@@ -25,8 +25,10 @@ update from that branch's releases.
 - `crates/` holds the code, one Rust workspace. `pipeos` is the unprivileged
   program and the command people type. `pipeosd` is the small privileged one.
   `door` is the fixed list of things the first may ask of the second.
+  `crypto` is all the cryptography, and the only crate that may name a
+  cryptography library.
 - `vendor/` holds the source of every outside library, and
-  `docs/libraries.md` says why each is allowed. A build fetches nothing.
+  `docs/libraries.md` says why each is allowed. A build fetches no library.
 - `scripts/check-*` are the tests CI runs; `sh scripts/ci.sh` runs the ones
   a change can reach, and `sh scripts/ci.sh --all` every one.
 - The work is tracked in the `next` milestone of this repository's issues.

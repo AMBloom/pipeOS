@@ -1,0 +1,71 @@
+#!/bin/sh
+# Set out the pinned C compiler, for the one library of the core that is C
+# (aws-lc, behind crates/crypto; docs/core.md section 9).
+#
+#   scripts/c-compiler DEST [PACKAGES]
+#   . DEST/env
+#
+# PACKAGES holds the Alpine packages image/tools.lock names, as
+# scripts/fetch-packages leaves them. Without it they are fetched into
+# DEST/packages, each checked against the lock: from PIPEOS_PACKAGE_CACHE
+# (default ~/.cache/pipeos/packages) when they are there, and kept there
+# when they were not.
+#
+# They are unpacked into DEST/root, and DEST/cc, DEST/ar and DEST/ranlib are
+# written: each runs Alpine's own program with Alpine's own C library,
+# whatever this machine has installed, and DEST/cc finds its headers in
+# DEST/root and nowhere else. So the programs are compiled by the same
+# compiler wherever they are built, and a release does not depend on the
+# build machine's.
+#
+# DEST/env, read with `.`, tells a build for a box
+# (x86_64-unknown-linux-musl) to use them, and to build the library by its
+# own steps, never by a cmake this machine happens to have. Without it such
+# a build stops, because this machine has no compiler of that name. Tests
+# run on the build machine with its own compiler and are never shipped.
+set -eu
+case $# in 1|2) ;; *) echo "usage: scripts/c-compiler DEST [PACKAGES]" >&2; exit 2 ;; esac
+scripts=$(cd "$(dirname "$0")" && pwd)
+mkdir -p "$1/root" "$1/parts"
+dest=$(cd "$1" && pwd)
+root=$dest/root
+if [ $# -eq 2 ]; then
+    packages=$(cd "$2" && pwd)
+else
+    packages=$dest/packages
+    PIPEOS_PACKAGE_CACHE=${PIPEOS_PACKAGE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pipeos/packages} \
+        "$scripts/fetch-packages" "$scripts/../image/tools.lock" "$packages" >/dev/null
+fi
+for p in "$packages"/*.apk; do tar -xzf "$p" -C "$root" 2>/dev/null; done
+
+loader=$root/lib/ld-musl-x86_64.so.1
+gcc=$root/usr/bin/gcc
+[ -x "$loader" ] && [ -x "$gcc" ] || { echo "c-compiler: $packages does not hold the compiler image/tools names" >&2; exit 1; }
+parts=$(dirname "$(find "$root/usr/libexec/gcc" -name cc1 -type f | head -1)")
+
+# write FILE PROGRAM [ARGUMENT...]: FILE runs PROGRAM, which is Alpine's, by
+# Alpine's loader, since this machine's cannot start it
+write() {
+    file=$1; program=$2; shift 2
+    {
+        echo '#!/bin/sh'
+        printf 'exec "%s" --library-path "%s" --argv0 "%s" "%s"' "$loader" "$root/lib:$root/usr/lib" "$program" "$program"
+        for a in "$@"; do printf ' "%s"' "$a"; done
+        echo ' "$@"'
+    } > "$file"
+    chmod 0755 "$file"
+}
+# the programs the compiler starts by itself are found in DEST/parts first
+write "$dest/parts/cc1" "$parts/cc1"
+write "$dest/parts/collect2" "$parts/collect2"
+write "$dest/parts/as" "$root/usr/bin/as"
+write "$dest/parts/ld" "$root/usr/bin/ld"
+write "$dest/cc" "$gcc" "-B$dest/parts/" "--sysroot=$root"
+write "$dest/ar" "$root/usr/bin/ar"
+write "$dest/ranlib" "$root/usr/bin/ranlib"
+cat > "$dest/env" <<END
+export CC_x86_64_unknown_linux_musl="$dest/cc"
+export AR_x86_64_unknown_linux_musl="$dest/ar"
+export RANLIB_x86_64_unknown_linux_musl="$dest/ranlib"
+export AWS_LC_SYS_CMAKE_BUILDER=0
+END

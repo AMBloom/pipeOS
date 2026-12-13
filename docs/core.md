@@ -364,8 +364,9 @@ remove it.
 - **Every signed or sealed format carries an algorithm identifier** beside
   its format number, so an algorithm is replaced by an ordinary update.
 - **One module.** All cryptography in both programs goes through one small
-  module of the workspace (#436). Behind it is aws-lc, through the Rust TLS
-  library. It is C code, and the one stated exception to "the whole core is
+  module of the workspace, `crates/crypto` (#436); no other crate may name
+  a cryptography library (`scripts/check-libraries`). Behind it is aws-lc,
+  through `aws-lc-rs` and, for connections, the Rust TLS library. It is C code, and the one stated exception to "the whole core is
   Rust": no Rust implementation of ML-KEM and ML-DSA has had an independent
   review (RustCrypto's says so itself; libcrux verifies only parts of ML-DSA
   and had a flaw in signature checking in 2026, RUSTSEC-2026-0077). The
@@ -391,8 +392,10 @@ remove it.
 - **ML-DSA certificates are a stable part of the TLS library.** Checked
   2026-12-11: on by default with aws-lc since rustls 0.23.44, for private
   certificate hierarchies, and ML-DSA-87 is among the signature schemes.
-  Not yet checked by running it: signing and verifying with ML-DSA-87
-  specifically. The library is pinned at 0.23.49 or later (#436).
+  Checked by running it, 2026-12-13: `crates/crypto` signs and verifies
+  with ML-DSA-87 through aws-lc-rs 1.19 (a 2592-byte key, a 4627-byte
+  signature), in its tests and on every box as one of the health checks.
+  Not yet run: an ML-DSA-87 certificate in a TLS connection. The library is pinned at 0.23.49 or later (#436).
 
 **Exceptions.** These are also shown on the box, on the "what leaves this
 box" page (#397).

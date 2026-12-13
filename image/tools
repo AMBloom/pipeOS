@@ -24,3 +24,11 @@ ovmf
 # formats the stick's data partition and puts its first files there
 # without root (mke2fs -d, in scripts/make-stick)
 e2fsprogs
+
+# the C compiler, its linker and the C library's headers: aws-lc, the one
+# library of the core that is C (docs/core.md section 9), is compiled with
+# these and not with the build machine's compiler, so that the programs are
+# the same bytes wherever a release is built
+gcc
+binutils
+musl-dev

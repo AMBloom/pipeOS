@@ -95,6 +95,12 @@ pub fn checks(places: &Places) -> Vec<Check> {
             name: "the saved state can be read and written",
             run: Box::new(move || state_is_usable(&state)),
         },
+        // a version that cannot check a signature could not check the next
+        // update, so it is not kept
+        Check {
+            name: "signatures can be made and checked on this machine",
+            run: Box::new(crypto::works),
+        },
     ]
 }
 
