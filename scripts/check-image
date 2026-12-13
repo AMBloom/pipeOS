@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: Cargo.toml Cargo.lock vendor/ rust-toolchain.toml .cargo/ image/ scripts/build-trial scripts/build-release scripts/assemble-image scripts/fetch-packages scripts/as-root .gitignore LICENSE NOTICE
+# inputs: Cargo.toml Cargo.lock vendor/ rust-toolchain.toml .cargo/ image/ scripts/build-trial scripts/build-release scripts/assemble-image scripts/fetch-packages scripts/c-compiler scripts/as-root .gitignore LICENSE NOTICE
 # (Not crates/: a change to the programs alone is not run through this
 # check until it is merged, when every check runs. scripts/ci.sh.)
 #

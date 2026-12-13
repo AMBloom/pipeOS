@@ -1,17 +1,22 @@
 #!/bin/sh
-# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/
+# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ image/tools.lock scripts/c-compiler scripts/fetch-packages
 #
 # The workspace builds both programs with no network, from the library source
 # in vendor/, with the pinned toolchain; it is formatted, free of lint
 # warnings, and its tests pass. The release programs are built for Alpine
 # (musl) and need no shared library. (#436)
+#
+# The one C library (aws-lc) is compiled for a box by the compiler
+# image/tools.lock names (scripts/c-compiler), whose packages are downloaded
+# once and kept; the tests are built with this machine's.
 set -eu
 cd "$(dirname "$0")/.."
+t=$(mktemp -d)
 
 # an empty cargo home: nothing downloaded earlier can stand in for vendor/
 CARGO_HOME=$(mktemp -d)
 export CARGO_HOME
-trap 'rm -rf "$CARGO_HOME"' EXIT
+trap 'rm -rf "$CARGO_HOME" "$t"' EXIT
 export CARGO_NET_OFFLINE=true
 
 want=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
@@ -22,6 +27,9 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 target=x86_64-unknown-linux-musl
+scripts/c-compiler "$t/c-compiler"
+# shellcheck disable=SC1091  # written by the line above
+. "$t/c-compiler/env"
 cargo build --locked --release --target "$target"
 for bin in pipeos pipeosd; do
     f=target/$target/release/$bin

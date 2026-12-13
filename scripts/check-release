@@ -11,6 +11,10 @@
 #
 # Tried on a scratch repository made from the files here, so the tags and the
 # mess it makes never touch this one.
+#
+# The compiler is the real one image/tools.lock names: its packages are
+# downloaded once and kept in PIPEOS_PACKAGE_CACHE (default
+# ~/.cache/pipeos/packages).
 set -eu
 cd "$(dirname "$0")/.."
 here=$PWD
@@ -30,8 +34,9 @@ refused() { # refused OUT-NAME TAG WORDS: the build fails, says WORDS, builds no
 # the scratch repository: every file here that git would take, as one commit
 mkdir "$t/repo"
 git ls-files -z --cached --others --exclude-standard | tar --null -T - -c -f - | tar -x -f - -C "$t/repo"
-# two small files stand in for Alpine's packages, so that this check needs no
-# network: the scratch repository's lock names them, with their checksums
+# two small files stand in for the Alpine packages of the image, so that
+# this check downloads none of them: the scratch repository's lock names
+# them, with their checksums
 mkdir "$t/mirror"
 echo "the first package" > "$t/mirror/one-1.0-r0.apk"
 echo "the second package" > "$t/mirror/two-2.0-r0.apk"
@@ -39,6 +44,14 @@ fixture_lock() { # fixture_lock: a lock file for what is in the mirror now
     for f in "$t"/mirror/*.apk; do echo "$(sha256sum "$f" | cut -d' ' -f1)  file://$f"; done
 }
 fixture_lock > "$t/repo/image/packages.lock"
+# the build tools are the real ones, fetched here and checked; the scratch
+# repository's lock names these copies, so that a build of it downloads
+# nothing and keeps nothing: the stand-ins above must never be kept as if
+# they were packages
+PIPEOS_PACKAGE_CACHE=${PIPEOS_PACKAGE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pipeos/packages} \
+    scripts/fetch-packages image/tools.lock "$t/tools" >/dev/null
+unset PIPEOS_PACKAGE_CACHE
+grep -v '^#' image/tools.lock | while read -r sum url; do echo "$sum  file://$t/tools/${url##*/}"; done > "$t/repo/image/tools.lock"
 g() { git -C "$t/repo" -c user.name=check -c user.email=check@invalid -c init.defaultBranch=next "$@"; }
 g init -q
 g checkout -q -b next 2>/dev/null || true
@@ -104,9 +117,10 @@ row "the package tool is pinned by checksum" "$r"
 refused side v2027.04 "not on the release branch" && r=ok || r=no
 row "a tag on a commit that is not on the release branch is refused" "$r"
 
-target=x86_64-unknown-linux-musl
-CARGO_NET_OFFLINE=true cargo build --locked --release --target "$target" >/dev/null 2>&1
-[ "$("target/$target/release/pipeosd" --version)" = "pipeosd unreleased" ] && r=ok || r=no
+# built for this machine: what a build calls itself does not depend on
+# where it will run, and this needs no second compiler
+CARGO_NET_OFFLINE=true cargo build --locked --release >/dev/null 2>&1
+[ "$(target/release/pipeosd --version)" = "pipeosd unreleased" ] && r=ok || r=no
 row "a build that is not from a tag calls itself unreleased" "$r"
 
 echo "$n rows run"
