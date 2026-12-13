@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ scripts/door-stand-ins image/tools.lock scripts/c-compiler scripts/fetch-packages
+# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ scripts/door-stand-ins image/trial-keys/ image/tools.lock scripts/c-compiler scripts/fetch-packages
 #
 # An update, a version being tried, and going back, on a stand-in box: the
 # things a virtual machine cannot show cheaply, such as that no other
@@ -25,10 +25,17 @@ stand_in() { # stand_in DISK ID: a disk with four partitions of 2 MB
 }
 stand_in sda 1111aaaa; stand_in sdb 2222bbbb
 { printf hsqs; head -c 1000000 /dev/urandom; } > "$t/image"
+# a box takes only an image both release keys signed (#360). The stand-in
+# box carries the trial's keys (image/trial-keys), and the image is signed
+# with their secrets as a release is with the real ones.
+ed=$(cat image/trial-keys/ed25519.seed); ml=$(cat image/trial-keys/ml-dsa-87.seed)
+sign() { PIPEOS_RELEASE_KEY_ED25519=$2 PIPEOS_RELEASE_KEY_ML_DSA_87=$3 "$bin/pipeos-sign" sign image "$1"; }
+sign "$t/image" "$ed" "$ml"
 sums() { sha256sum "$t"/dev/sd* | grep -v "/$1\$" | sha256sum; }
 on_slot() { # on_slot a|b: a pipeosd on a box that started the second disk's slot
     echo "console=ttyS0 pipeos.disk=2222BBBB-01 pipeos.slot=$1 panic=10" > "$t/cmdline"
-    start "$(id -u)" --dev-root "$t/dev" --command-line "$t/cmdline" --boot-dir "$t/boot"
+    start "$(id -u)" --dev-root "$t/dev" --command-line "$t/cmdline" --boot-dir "$t/boot" \
+        --release-keys "$PWD/image/trial-keys"
 }
 # the stick's first partition, with GRUB's settings file as grub-editenv made it
 made=crates/release/tests/grubenv
@@ -41,20 +48,32 @@ fresh a
 before=$(sums sdb3)
 ask update "$t/image"
 [ "$rc" = 0 ] && [ "$out" = "version 2027.04 written to slot b and read back; restarting to try it" ] \
-    && cmp -s -n 1000004 "$t/image" "$t/dev/sdb3" && [ "$(sums sdb3)" = "$before" ] && restarted \
+    && cmp -s -n 1000004 "$t/image" "$t/dev/sdb3" \
+    && tail -c +1000005 "$t/dev/sdb3" | cmp -s -n "$(stat -c %s "$t/image.sig")" - "$t/image.sig" \
+    && [ "$(sums sdb3)" = "$before" ] && restarted \
     && [ "$(cat "$t/data/system/slots")" = '{"format":1,"good":"a","trying":{"slot":"b","version":"2027.04","purpose":"update","handed-over":true},"repairs":0}' ] \
     && cmp -s "$grubenv" "$made/good-a-try-b" && r=ok || r=no
-row "update FILE: the image is written to the other slot and no other partition of either disk changes; that slot is set to be tried once, and the box restarts" "$r"
+row "update FILE: the image is written to the other slot, with its signature file after it, and no other partition of either disk changes; that slot is set to be tried once, and the box restarts" "$r"
 stop
 fresh a
 before=$(sums none)
-echo "not an image" > "$t/notes"
-ask update "$t/notes"; said=$rc$out
-{ cat "$t/image"; head -c 2000000 /dev/urandom; } | head -c 3000000 > "$t/big"
-ask update "$t/big"
-echo "$said" | grep -q '^1pipeos: refused: .* is not a system image' && echo "$rc$out" | grep -q '^1pipeos: refused: the image is 3000000 bytes and slot b holds 2097152' \
-    && [ "$(sums none)" = "$before" ] && [ ! -e "$t/restarts" ] && r=ok || r=no
-row "update FILE: a file that is not an image, or does not fit the slot, is refused and nothing is written" "$r"
+# one signature taken out, and then each made with a secret that is not the key's
+cp "$t/image" "$t/unsigned"
+said=
+sed 's/,{"algorithm":"ml-dsa-87"[^}]*}//' "$t/image.sig" > "$t/unsigned.sig"
+ask update "$t/unsigned"; said="$said$rc$out
+"
+sign "$t/unsigned" "$ml" "$ml"
+ask update "$t/unsigned"; said="$said$rc$out
+"
+sign "$t/unsigned" "$ed" "$ed"
+ask update "$t/unsigned"; said="$said$rc$out
+"
+[ "$(echo "$said" | grep -c '^1pipeos: refused: .* is not a signed release: ')" = 3 ] \
+    && echo "$said" | grep -q 'rule 2: ' && echo "$said" | grep -q 'rule 4: the ed25519 signature' \
+    && echo "$said" | grep -q 'rule 4: the ml-dsa-87 signature' \
+    && [ "$(sums none)" = "$before" ] && [ ! -e "$t/restarts" ] && r=ok || { r=no; echo "$said"; }
+row "update FILE: an image with either signature missing or wrong is refused and nothing is written" "$r"
 # GRUB's file gone: the try is taken back out of the copy, and nothing restarts
 rm "$grubenv"
 ask update "$t/image"

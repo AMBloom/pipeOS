@@ -166,8 +166,17 @@ row "with GRUB's settings file filled with noise, GRUB starts slot a" "$r"
 # gives its own health verdict
 update() { # update STICK FILE LOG [options]: on the stick, started from slot a, update to the image in FILE
     u_stick=$1 u_file=$2 u_log=$3; shift 3
-    vm --on "$u_stick" --decoy "$u_file" "$@" --run 'for d in /dev/sd?; do [ "$(head -c 4 "$d")" = hsqs ] && from=$d; done
-head -c '"$(stat -c %s "$u_file")"' "$from" > /run/new.img && chmod 0644 /run/new.img
+    # signed with the secrets of the keys a trial image carries (#360), and
+    # handed over as a slot holds it: the image, and its signature file after
+    cp "$u_file" "$t/signed"
+    PIPEOS_RELEASE_KEY_ED25519=$(cat "$here/image/trial-keys/ed25519.seed") \
+        PIPEOS_RELEASE_KEY_ML_DSA_87=$(cat "$here/image/trial-keys/ml-dsa-87.seed") \
+        "$trial/pipeos-sign" sign image "$t/signed" || return 1
+    u_size=$(stat -c %s "$t/signed")
+    cat "$t/signed.sig" >> "$t/signed"
+    vm --on "$u_stick" --decoy "$t/signed" "$@" --run 'for d in /dev/sd?; do [ "$(head -c 4 "$d")" = hsqs ] && from=$d; done
+head -c '"$u_size"' "$from" > /run/new.img && chmod 0644 /run/new.img
+tail -c +'"$((u_size + 1))"' "$from" | head -c '"$(stat -c %s "$t/signed.sig")"' > /run/new.img.sig && chmod 0644 /run/new.img.sig
 su -s /bin/sh pipeos -c "pipeos health && pipeos update /run/new.img"' "$img" "$u_log" >/dev/null
 }
 versions() { vm --on "$1" --run 'su -s /bin/sh pipeos -c "pipeos versions"' "$img" "$2" >/dev/null; }

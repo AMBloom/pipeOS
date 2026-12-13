@@ -13,9 +13,10 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
   version     the version of this program and of pipeosd
   hardware    what this box's hardware says it is
   health      is this box healthy: pass, or fail and why
-  update FILE update to the system image in FILE: write it to the slot
-              this box is not running from, read it back, and restart to
-              try it once
+  update FILE update to the system image in FILE, which must have its
+              signature file, FILE.sig, beside it: check it, write it to
+              the slot this box is not running from, read it back, check
+              it again, and restart to try it once
   go-back     say which version this box ran before, and what going back
               to it would lose; nothing is changed
   go-back --yes

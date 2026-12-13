@@ -223,6 +223,8 @@ the list itself says how new it is.
 2. The image is downloaded straight onto the idle slot, never held in memory.
 3. The slot is read back and checked against the signature (#360). A failure
    stops here; the idle slot is marked empty and the box carries on as it was.
+   (Built for an update from a file, which is also checked before the first
+   byte is written: `docs/releases.md`, "The signature file".)
 4. A copy of the saved state is taken (section 7).
 5. `try` is set to the idle slot, on the data volume first and then in GRUB's
    file, and the copy is marked handed over. The box restarts.

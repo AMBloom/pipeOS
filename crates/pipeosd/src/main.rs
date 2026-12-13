@@ -39,11 +39,13 @@ struct Settings {
     dev_root: PathBuf,
     command_line: PathBuf,
     boot_dir: Option<PathBuf>,
+    release_keys: PathBuf,
 }
 
 const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root DIR] [--health-limit SECONDS]
                [--data-volume DIR] [--state-dir DIR] [--mounts FILE]
                [--dev-root DIR] [--command-line FILE] [--boot-dir DIR]
+               [--release-keys DIR]
        pipeosd --version
 
   --allow-uid UID   the one user whose requests are carried out (required)
@@ -60,7 +62,10 @@ const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root 
                     read the kernel command line from FILE instead of
                     /proc/cmdline
   --boot-dir DIR    the stick's first partition is mounted at DIR; without
-                    this pipeosd mounts it itself for as long as it needs";
+                    this pipeosd mounts it itself for as long as it needs
+  --release-keys DIR
+                    the two public keys a release must be signed by are in
+                    DIR instead of /etc/pipeos/release-keys";
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>, String> {
     let mut socket = PathBuf::from(door::DEFAULT_SOCKET);
@@ -73,6 +78,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
     let mut dev_root = PathBuf::from("/dev");
     let mut command_line = PathBuf::from("/proc/cmdline");
     let mut boot_dir = None;
+    let mut release_keys = PathBuf::from(release::signature::Keys::IN_THE_IMAGE);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
         match arg.as_str() {
@@ -85,6 +91,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
             "--dev-root" => dev_root = value("--dev-root")?.into(),
             "--command-line" => command_line = value("--command-line")?.into(),
             "--boot-dir" => boot_dir = Some(PathBuf::from(value("--boot-dir")?)),
+            "--release-keys" => release_keys = value("--release-keys")?.into(),
             "--allow-uid" => {
                 let text = value("--allow-uid")?;
                 allow_uid = Some(
@@ -118,6 +125,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
         dev_root,
         command_line,
         boot_dir,
+        release_keys,
     }))
 }
 
@@ -764,12 +772,16 @@ fn try_other_slot(file: Option<&Path>, settings: &Settings) -> Result<(release::
         // going back: only to the version this box ran before
         None => previous_version(settings, &stick, &words)?,
         Some(file) => {
+            // a box takes only what both release keys signed (#360): the
+            // keys are the running image's own
+            let keys = release::signature::Keys::read(&settings.release_keys)
+                .map_err(|e| format!("this version's release keys cannot be read: {e}"))?;
             if WRITING.swap(true, Ordering::SeqCst) {
                 return Err("another image is being written; wait for it".into());
             }
             // from the first byte written, the slot no longer holds a
             // version to go back to
-            let written = stick.write_idle(file, || {
+            let written = stick.write_idle(file, &keys, || {
                 if words.previous.take().is_some() {
                     save(&words)?;
                 }
