@@ -38,7 +38,8 @@ How a release is numbered and what it is built from (issue #380). Signing is
   package that list resolves to (200 today), each with its SHA-256 and the
   address it is fetched from. Both are in the tagged commit. `image/tools`
   and `image/tools.lock` are the same for what the build and its trials run
-  on the build machine (`mksquashfs`, `sfdisk`, GRUB, `mkfs.vfat`, `mtools`, `mke2fs`).
+  on the build machine (`mksquashfs`, `sfdisk`, GRUB, `mkfs.vfat`, `mtools`,
+  `mke2fs`, and the C compiler: `gcc`, `binutils` and Alpine's C headers).
 - `scripts/lock-packages` writes the lock. It reads Alpine's index, checks
   the index and then every package against Alpine's public keys in
   `image/keys`, and takes each checksum. A person runs it; the change to the
@@ -68,9 +69,17 @@ How a release is numbered and what it is built from (issue #380). Signing is
 - It is packed with xz, because GRUB cannot read zstd or lz4
   (`docs/boot-and-update.md` section 10), by a `mksquashfs` that is itself a
   locked Alpine package (`image/tools.lock`), not the build machine's.
+- The one library of the programs that is C, aws-lc (`docs/core.md`
+  section 9), is compiled by a `gcc` that is a locked Alpine package too,
+  with Alpine's C library and headers, set out by `scripts/c-compiler`. The
+  build machine's compiler is not used for anything that reaches a box, and
+  a build for a box stops if it is not given the locked one. The library is
+  built by its own steps (`AWS_LC_SYS_CMAKE_BUILDER=0`), never by a `cmake`
+  the machine happens to have.
 - **Building the same tag twice gives the same file, byte for byte.** Every
   file carries the tagged commit's time, the programs do not record where
-  they were built, and two files that differ between runs are left out: the
+  they were built (the C library's build strips the place from its own
+  files), and two files that differ between runs are left out: the
   package tool's log, and Alpine's own start-up image. Ours is written by
   our own archive writer (`pipeos-cpio`, in `crates/release`), which sorts
   the entries and gives each the same owner and time.

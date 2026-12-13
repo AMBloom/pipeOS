@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/door", "crates/pipeos", "crates/pipeosd", "crates/release"]
+members = ["crates/crypto", "crates/door", "crates/pipeos", "crates/pipeosd", "crates/release"]
 
 [workspace.package]
 # Not the release's version: that comes from the tag (crates/release).
@@ -14,9 +14,12 @@ publish = false
 # allowed, and its source is in vendor/. scripts/check-libraries fails on one
 # that is not listed.
 [workspace.dependencies]
+crypto = { path = "crates/crypto" }
 door = { path = "crates/door" }
 release = { path = "crates/release" }
 libc = "0.2"
+# only crates/crypto may name this one (scripts/check-libraries)
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
