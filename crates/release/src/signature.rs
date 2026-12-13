@@ -477,6 +477,23 @@ mod tests {
     }
 
     #[test]
+    fn a_signature_that_does_not_name_its_algorithm_or_a_file_its_format_is_refused() {
+        let (json, size, sha512) = written();
+        let mut unnamed = json.clone();
+        unnamed["signatures"][1].as_object_mut().unwrap().remove("algorithm");
+        assert!(matches!(
+            accept(&unnamed, size, &sha512),
+            Err(Refused::NotASignatureFile(_))
+        ));
+        let mut no_format = json;
+        no_format.as_object_mut().unwrap().remove("format");
+        assert!(matches!(
+            accept(&no_format, size, &sha512),
+            Err(Refused::NotASignatureFile(_))
+        ));
+    }
+
+    #[test]
     fn a_signature_for_another_purpose_does_not_pass_even_relabelled() {
         let (size, sha512) = measure(FILE).unwrap();
         let line = write(Purpose::VersionList, size, &sha512, &signing()).unwrap();

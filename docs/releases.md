@@ -222,6 +222,13 @@ A signed file `F` has a signature file `F.sig` beside it: one line of JSON.
   with (the first 16 hexadecimal digits of the SHA-256 of the public key),
   and the `signature`, in hexadecimal.
 
+**This is the one signed format.** The image, the version list and an
+add-on bundle are each signed by a signature file beside them and carry no
+signature of their own, so "every signed format carries an algorithm
+identifier beside its format number" (#360, #446) is this file's `format`
+and each entry's `algorithm`. An entry that does not name its algorithm is
+refused, as is a file that does not give its format.
+
 **What is signed** is not the file but these four lines of text, each ending
 in a newline, with the values from the signature file:
 
