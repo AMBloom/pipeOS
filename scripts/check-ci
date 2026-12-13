@@ -106,6 +106,12 @@ PIPEOS_CI_BASE=no-such-branch run
 ran code && ran docs && last "3 checks run, 0 failed, 0 skipped" && r=ok || r=no
 row "when the commit where this left next cannot be found, every check runs" "$r"
 
+fresh
+run --all --only check-code
+ran code && ! ran docs && ! ran always && last "1 checks run, 0 failed, 0 skipped" && r=ok || r=no
+run --all --not check-code
+! ran code && ran docs && ran always && last "2 checks run, 0 failed, 0 skipped" || r=no
+row "--only runs one check and --not every other: between them, each check once" "$r"
 
 # the real checks: each names inputs that exist, or says why it has none
 r=ok

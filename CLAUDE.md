@@ -35,7 +35,8 @@ belongs to the whole repository, not to a branch.
   without that line always runs, and `sh scripts/ci.sh --all` runs every one
   (`scripts/check-ci` holds the rules). A push goes up only when that run
   passes here.
-- GitHub runs the same script on each pull request, with virtual machines
+- GitHub runs the same script on each pull request, shared between two
+  builders (`--only check-start` and `--not check-start`), with virtual machines
   emulated (`PIPEOS_NO_KVM=1`): KVM inside GitHub's own virtual machine
   twice left a machine's firmware stopped before GRUB (2026-12-12). Its
   builder is a small machine, and a race only a slow machine loses has
