@@ -15,6 +15,7 @@
 pub mod cpio;
 pub mod grubenv;
 pub mod list;
+pub mod signature;
 
 use std::fmt;
 use std::str::FromStr;
