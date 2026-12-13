@@ -147,8 +147,11 @@ row "the image is no more than 400 MB" "$r"
 
 first=$(sha256sum "$img" | cut -d' ' -f1)
 rm -rf "$t/x" "$t/s" "$t/own"
-if build "$t/b" >"$t/b.log" 2>&1 && [ "$(sha256sum "$t/b/pipeos-2027.03.squashfs" | cut -d' ' -f1)" = "$first" ]; then r=ok; else r=no; tail -5 "$t/b.log"; fi
-row "built a second time, in another place, it is the same file byte for byte" "$r"
+# and by someone whose new files get other modes: this machine's umask is
+# not in the image (#446)
+other=0022; [ "$(umask)" != 0022 ] || other=0002
+if ( umask "$other"; build "$t/b" ) >"$t/b.log" 2>&1 && [ "$(sha256sum "$t/b/pipeos-2027.03.squashfs" | cut -d' ' -f1)" = "$first" ]; then r=ok; else r=no; tail -5 "$t/b.log"; fi
+row "built a second time, in another place and with another umask, it is the same file byte for byte" "$r"
 
 echo "$n rows run; image $first"
 exit "$fail"

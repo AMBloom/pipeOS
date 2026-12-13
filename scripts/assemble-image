@@ -20,6 +20,10 @@ source=$1 out=$2 version=$3 epoch=$4 image=$5
 work=$out/assemble
 rm -rf "$work"
 mkdir -p "$work/root" "$work/tools"
+# the image's top directory is made here, not by a package: its mode is set,
+# or it is whatever this machine's umask leaves (0775 on one machine and
+# 0755 on another made two images of one commit, #446)
+chmod 0755 "$work/root"
 trap 'rm -rf "$work"' EXIT
 
 install_into() { # install_into ROOT PACKAGE-DIR: every package there, nothing else
