@@ -61,7 +61,7 @@ How a release is numbered and what it is built from (issue #380). Signing is
 
 - The image is `pipeos-<version>.squashfs`: the locked packages installed
   into an empty root, the two programs, and a file with the version
-  (`/etc/pipeos-release`). 220 MB today, from 200 packages.
+  (`/etc/pipeos-release`). 221 MB today, from 200 packages.
 - Packages are installed with their real owners and modes, which needs
   root. `scripts/build-release` runs that one step
   (`scripts/assemble-image`) as root in a user namespace when `newuidmap` is
@@ -319,5 +319,10 @@ Whether the list is genuine is the signature's business, checked first.
 - The release workflow on GitHub's builders. When it exists it publishes a
   pre-release that is never marked latest (`CLAUDE.md`,
   `scripts/check-release-channel`).
-- Signing (#360), as "From a tag to a signed file" above describes it, and
-  the installer as a release file (#426).
+- The release workflow's signing (#360, #454), as "From a tag to a signed
+  file" above describes it. What a box does with a signature is built:
+  `pipeos update FILE` takes `FILE.sig` beside the image, refuses the image
+  by the four rules above before it writes anything, writes the signature
+  file into the slot straight after the image, and reads both back from
+  the stick and checks them again (`scripts/check-update`).
+- The installer as a release file (#426).

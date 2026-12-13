@@ -14,7 +14,9 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
+use crypto::Sha512;
 use release::grubenv::Slot;
+use release::signature::{self, Keys, Purpose, SignatureFile};
 
 /// How much is read and written at a time.
 const CHUNK: usize = 1024 * 1024;
@@ -86,17 +88,29 @@ impl Stick {
         Err(format!("no disk with the ID {} is attached", self.started.disk))
     }
 
-    /// Writes the image in `file` to the idle slot and reads it back from
-    /// the stick. Returns the slot written.
+    /// Writes the image in `file`, and its signature file after it, to the
+    /// idle slot, and reads both back from the stick. Returns the slot
+    /// written.
     ///
-    /// Before a byte is written the file must begin as a system image and
-    /// fit the slot. A slot whose bytes, read back, are not the file's is
-    /// an error, and its beginning is wiped so that it cannot be started.
+    /// Before a byte is written the file must begin as a system image, be
+    /// the file its signature file (`file` with `.sig` after its name) was
+    /// made for, signed by both of `keys`, and fit the slot with its
+    /// signature (`docs/releases.md`, "The signature file").
+    ///
+    /// What is trusted afterwards is the slot, not the file: the slot is
+    /// read back from the stick and checked against the signature again. A
+    /// slot that does not pass has its beginning wiped so that it cannot
+    /// be started.
     ///
     /// `before_writing` is called once the file has been found fit to
     /// write and before the first byte goes to the slot: from then on the
     /// slot no longer holds what it held.
-    pub fn write_idle(&self, file: &Path, before_writing: impl FnOnce() -> Result<(), String>) -> Result<Slot, String> {
+    pub fn write_idle(
+        &self,
+        file: &Path,
+        keys: &Keys,
+        before_writing: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Slot, String> {
         let idle = self.started.slot.other();
         let number = match idle {
             Slot::A => 2,
@@ -104,17 +118,25 @@ impl Stick {
         };
         let device = self.partition(number)?;
         let mut image = File::open(file).map_err(|e| format!("{} cannot be read: {e}", file.display()))?;
-        let size = image.metadata().map_err(|e| e.to_string())?.len();
         let mut begins = [0; 4];
         if image.read_exact(&mut begins).is_err() || begins != IMAGE_BEGINS {
             return Err(format!("{} is not a system image", file.display()));
         }
+        let (signature, written_beside) = signature_beside(file)?;
+        image.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+        let (size, sha512) =
+            signature::measure(&mut image).map_err(|e| format!("{} cannot be read: {e}", file.display()))?;
+        signature
+            .check(keys, size, &sha512)
+            .map_err(|refused| format!("{} is not a signed release: {refused}", file.display()))?;
+
         let at = |e: io::Error| format!("slot {} ({}): {e}", idle.letter(), device.display());
         let mut slot = OpenOptions::new().write(true).open(&device).map_err(at)?;
         let room = slot.seek(SeekFrom::End(0)).map_err(at)?;
-        if size > room {
+        let whole = size + written_beside.len() as u64;
+        if whole > room {
             return Err(format!(
-                "the image is {size} bytes and slot {} holds {room}",
+                "the image with its signature is {whole} bytes and slot {} holds {room}",
                 idle.letter()
             ));
         }
@@ -122,37 +144,60 @@ impl Stick {
         image.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
         slot.seek(SeekFrom::Start(0)).map_err(at)?;
         io::copy(&mut Read::by_ref(&mut image).take(size), &mut slot).map_err(at)?;
+        slot.write_all(&written_beside).map_err(at)?;
         slot.sync_all().map_err(at)?;
         drop(slot);
 
-        image.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
-        match same_bytes(&mut image, &device, size) {
-            Ok(true) => Ok(idle),
-            other => {
-                // not the image: make sure nothing starts from it
-                if let Ok(mut slot) = OpenOptions::new().write(true).open(&device) {
-                    let _ = slot.write_all(&[0; 4096]).and_then(|()| slot.sync_all());
-                }
-                Err(match other {
-                    Err(e) => at(e),
-                    _ => format!(
-                        "slot {} ({}), read back, is not the image that was written",
-                        idle.letter(),
-                        device.display()
-                    ),
-                })
+        let read_back = match read_back(&device, size, written_beside.len()) {
+            Err(e) => Err(at(e)),
+            Ok(None) => Err("it ends before the image does".to_owned()),
+            Ok(Some((_, after))) if after != written_beside => {
+                Err("what follows the image is not its signature file".to_owned())
             }
-        }
+            Ok(Some((sha512, _))) => signature
+                .check(keys, size, &sha512)
+                .map_err(|refused| refused.to_string()),
+        };
+        read_back.map(|()| idle).map_err(|why| {
+            // not the release: make sure nothing starts from it
+            if let Ok(mut slot) = OpenOptions::new().write(true).open(&device) {
+                let _ = slot.write_all(&[0; 4096]).and_then(|()| slot.sync_all());
+            }
+            format!(
+                "slot {} ({}), read back, is not the image that was written: {why}",
+                idle.letter(),
+                device.display()
+            )
+        })
     }
 }
 
-/// Whether the first `size` bytes of `device` are the bytes of `image`.
+/// The signature file beside an image, read to its bound and found well
+/// formed, with its bytes as they are to be written after the image.
+fn signature_beside(file: &Path) -> Result<(SignatureFile, Vec<u8>), String> {
+    let mut name = file.as_os_str().to_owned();
+    name.push(".sig");
+    let path = PathBuf::from(name);
+    let unsigned = |why: String| format!("{} is not a signed release: {}: {why}", file.display(), path.display());
+    let mut bytes = Vec::new();
+    File::open(&path)
+        .and_then(|beside| beside.take(signature::LARGEST as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|e| unsigned(e.to_string()))?;
+    if bytes.len() > signature::LARGEST {
+        return Err(unsigned("it is too long to be a signature file".into()));
+    }
+    let read = SignatureFile::parse(&bytes, Purpose::Image).map_err(|refused| unsigned(refused.to_string()))?;
+    Ok((read, bytes))
+}
+
+/// Reads the first `size` bytes of `device` for their SHA-512, and the
+/// `after` bytes that follow them. `None` when the device ends first.
 ///
 /// The device is read past the kernel's own copy of what was just written
 /// (`O_DIRECT`), so that it is the stick that answers. Where that is not
 /// possible (a file standing in for a device, in a test) it is read the
 /// ordinary way.
-fn same_bytes(image: &mut File, device: &Path, size: u64) -> io::Result<bool> {
+fn read_back(device: &Path, size: u64, after: usize) -> io::Result<Option<([u8; 64], Vec<u8>)>> {
     const BLOCK: usize = 4096;
     let direct = OpenOptions::new().read(true).custom_flags(libc::O_DIRECT).open(device);
     let mut written = match direct {
@@ -163,26 +208,27 @@ fn same_bytes(image: &mut File, device: &Path, size: u64) -> io::Result<bool> {
     let mut space = vec![0u8; CHUNK + BLOCK];
     let skip = space.as_ptr().align_offset(BLOCK);
     let back = &mut space[skip..skip + CHUNK];
-    let mut wanted = vec![0u8; CHUNK];
-    let mut left = size;
+    let mut digest = Sha512::new();
+    let mut following = Vec::with_capacity(after);
+    let mut left = size + after as u64;
     while left > 0 {
         let now = usize::try_from(left).map_or(CHUNK, |left| left.min(CHUNK));
-        image.read_exact(&mut wanted[..now])?;
         // whole blocks are asked for; the device may give fewer at a time
         let ask = now.div_ceil(BLOCK) * BLOCK;
         let mut got = 0;
         while got < now {
             match written.read(&mut back[got..ask])? {
-                0 => return Ok(false),
+                0 => return Ok(None),
                 more => got += more,
             }
         }
-        if back[..now] != wanted[..now] {
-            return Ok(false);
-        }
+        // how much of this piece is still the image
+        let of_image = usize::try_from(left.saturating_sub(after as u64)).map_or(now, |image| image.min(now));
+        digest.update(&back[..of_image]);
+        following.extend_from_slice(&back[of_image..now]);
         left -= now as u64;
     }
-    Ok(true)
+    Ok(Some((digest.finish(), following)))
 }
 
 #[cfg(test)]
@@ -239,12 +285,34 @@ mod tests {
         }
     }
 
-    fn image(dir: &Path, len: usize) -> PathBuf {
+    fn signing(seeds: u8) -> [crypto::SigningKey; 2] {
+        crypto::Algorithm::BOTH.map(|algorithm| crypto::SigningKey::from_seed(algorithm, &[seeds; 32]).unwrap())
+    }
+
+    /// The keys a box in these tests carries.
+    fn keys() -> Keys {
+        let [ed25519, ml_dsa_87] = signing(1);
+        Keys {
+            ed25519: ed25519.public_key(),
+            ml_dsa_87: ml_dsa_87.public_key(),
+        }
+    }
+
+    /// An image of `len` bytes with its signature file beside it, signed
+    /// with the secrets of the box's keys, or with others.
+    fn image_signed_with(dir: &Path, len: usize, seeds: u8) -> PathBuf {
         let mut bytes = b"hsqs".to_vec();
         bytes.extend((0..len - 4).map(|i| (i % 251) as u8));
         let path = dir.join("image");
-        fs::write(&path, bytes).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let (size, sha512) = signature::measure(&bytes[..]).unwrap();
+        let line = signature::write(Purpose::Image, size, &sha512, &signing(seeds)).unwrap();
+        fs::write(dir.join("image.sig"), line).unwrap();
         path
+    }
+
+    fn image(dir: &Path, len: usize) -> PathBuf {
+        image_signed_with(dir, len, 1)
     }
 
     #[test]
@@ -252,17 +320,21 @@ mod tests {
         let (sys, dev) = machine("idle", &[("sda", "aaaa")], 3 * CHUNK);
         let file = image(&dev, 2 * CHUNK + 777);
         let on_a = stick(&sys, &dev, "aaaa", Slot::A);
-        assert_eq!(on_a.write_idle(&file, || Ok(())).unwrap(), Slot::B);
+        assert_eq!(on_a.write_idle(&file, &keys(), || Ok(())).unwrap(), Slot::B);
         let written = fs::read(dev.join("sda3")).unwrap();
-        assert_eq!(written[..2 * CHUNK + 777], fs::read(&file).unwrap()[..]);
+        let (image, after) = written.split_at(2 * CHUNK + 777);
+        assert_eq!(image, fs::read(&file).unwrap());
+        // the signature file straight after the image, and then what was there
+        let beside = fs::read(dev.join("image.sig")).unwrap();
+        assert_eq!(after[..beside.len()], beside[..]);
         assert!(
-            written[2 * CHUNK + 777..].iter().all(|byte| *byte == 3),
-            "past the image"
+            after[beside.len()..].iter().all(|byte| *byte == 3),
+            "past the signature"
         );
         assert_eq!(fs::read(dev.join("sda2")).unwrap(), vec![2; 3 * CHUNK]);
 
         let on_b = stick(&sys, &dev, "aaaa", Slot::B);
-        assert_eq!(on_b.write_idle(&file, || Ok(())).unwrap(), Slot::A);
+        assert_eq!(on_b.write_idle(&file, &keys(), || Ok(())).unwrap(), Slot::A);
         assert_eq!(
             fs::read(dev.join("sda3")).unwrap(),
             written,
@@ -277,7 +349,7 @@ mod tests {
         let file = image(&dev, 4096);
         let ours = stick(&sys, &dev, "ours", Slot::A);
         assert_eq!(ours.partition(4).unwrap(), dev.join("sdb4"));
-        ours.write_idle(&file, || Ok(())).unwrap();
+        ours.write_idle(&file, &keys(), || Ok(())).unwrap();
         for number in 1..=4u8 {
             let theirs = fs::read(dev.join(format!("sda{number}"))).unwrap();
             assert_eq!(theirs, vec![number; CHUNK]);
@@ -287,26 +359,32 @@ mod tests {
     }
 
     #[test]
-    fn what_is_not_an_image_or_does_not_fit_writes_nothing() {
+    fn what_is_not_an_image_not_signed_or_does_not_fit_writes_nothing() {
         let (sys, dev) = machine("refused", &[("sda", "aaaa")], CHUNK);
         let on_a = stick(&sys, &dev, "aaaa", Slot::A);
         let not_one = dev.join("notes");
         fs::write(&not_one, b"some text, not an image").unwrap();
         // and what is done before the first byte is written is not done
         let never = || -> Result<(), String> { panic!("a refused file got as far as being written") };
-        assert!(
-            on_a.write_idle(&not_one, never)
-                .unwrap_err()
-                .contains("is not a system image")
-        );
-        let too_big = image(&dev, CHUNK + 1);
-        assert!(on_a.write_idle(&too_big, never).unwrap_err().contains("slot b holds"));
-        assert!(on_a.write_idle(&dev.join("missing"), || Ok(())).is_err());
+        let refused = |file: &Path| on_a.write_idle(file, &keys(), never).unwrap_err();
+        assert!(refused(&not_one).contains("is not a system image"));
+        assert!(refused(&image(&dev, CHUNK + 1)).contains("slot b holds"));
+        // an image and its signature that fit only without the signature
+        assert!(refused(&image(&dev, CHUNK - 100)).contains("slot b holds"));
+        assert!(refused(&dev.join("missing")).contains("cannot be read"));
+
+        // signed by other keys, changed after it was signed, and not signed
+        assert!(refused(&image_signed_with(&dev, 4096, 2)).contains("rule 4: the ed25519 signature"));
+        let changed = image(&dev, 4096);
+        fs::write(&changed, [&b"hsqs"[..], &[7; 4092]].concat()).unwrap();
+        assert!(refused(&changed).contains("rule 3: the file's SHA-512"));
+        fs::remove_file(dev.join("image.sig")).unwrap();
+        assert!(refused(&changed).contains("is not a signed release"));
         assert_eq!(fs::read(dev.join("sda3")).unwrap(), vec![3; CHUNK]);
 
         let gone = stick(&sys, &dev, "bbbb", Slot::A);
         assert!(
-            gone.write_idle(&image(&dev, 4096), || Ok(()))
+            gone.write_idle(&image(&dev, 4096), &keys(), || Ok(()))
                 .unwrap_err()
                 .contains("no disk with the ID")
         );
@@ -316,17 +394,18 @@ mod tests {
     #[test]
     fn reading_back_finds_one_wrong_byte_and_a_slot_cut_short() {
         let (sys, dev) = machine("differs", &[("sda", "aaaa")], 8);
-        let file = image(&dev, CHUNK + 5000);
-        let size = (CHUNK + 5000) as u64;
+        let size = CHUNK + 5000;
+        let mut bytes = fs::read(image(&dev, size + 300)).unwrap();
         let copy = dev.join("copy");
-        let mut bytes = fs::read(&file).unwrap();
-        fs::write(&copy, &bytes).unwrap();
-        assert!(same_bytes(&mut File::open(&file).unwrap(), &copy, size).unwrap());
-        bytes[CHUNK + 4999] ^= 1;
-        fs::write(&copy, &bytes).unwrap();
-        assert!(!same_bytes(&mut File::open(&file).unwrap(), &copy, size).unwrap());
-        fs::write(&copy, &bytes[..CHUNK]).unwrap();
-        assert!(!same_bytes(&mut File::open(&file).unwrap(), &copy, size).unwrap());
+        let read = |bytes: &[u8]| {
+            fs::write(&copy, bytes).unwrap();
+            read_back(&copy, size as u64, 300).unwrap()
+        };
+        let (_, wanted) = signature::measure(&bytes[..size]).unwrap();
+        assert_eq!(read(&bytes), Some((wanted, bytes[size..].to_vec())));
+        bytes[size - 1] ^= 1;
+        assert_ne!(read(&bytes).unwrap().0, wanted);
+        assert_eq!(read(&bytes[..size + 299]), None);
         fs::remove_dir_all(sys.parent().unwrap()).unwrap();
     }
 }

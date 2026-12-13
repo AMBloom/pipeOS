@@ -29,6 +29,11 @@ use serde::{Deserialize, Serialize};
 /// This format's number.
 pub const FORMAT: u32 = 1;
 
+/// No signature file is longer than this, in bytes. One is about 10 kB;
+/// the bound is what lets a reader take one from a file or from the end of
+/// a slot without being made to read without end.
+pub const LARGEST: usize = 16 * 1024;
+
 /// What kind of file was signed. A signature made for one kind does not
 /// pass for another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
