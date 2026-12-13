@@ -3,7 +3,12 @@
 # each pull request into `next`; run it here before pushing. A check is any
 # executable scripts/check-*.
 #
-#   scripts/ci.sh [--all]
+#   scripts/ci.sh [--all] [--only CHECK | --not CHECK]
+#
+# --only check-start runs that check alone and --not check-start every
+# other one, so two machines can share a run between them (GitHub does:
+# .github/workflows/ci.yml). Which checks the change reaches is decided the
+# same way in both.
 #
 # A check says what it depends on in one line near its top:
 #
@@ -37,11 +42,22 @@ times=${GITHUB_STEP_SUMMARY:-/dev/null}
 printf '| Check | Seconds | |\n|---|---|---|\n' >> "$times"
 
 all=no
-case ${1:-} in
---all) all=yes ;;
-"") ;;
-*) echo "usage: scripts/ci.sh [--all]" >&2; exit 2 ;;
-esac
+only=
+not=
+usage() { echo "usage: scripts/ci.sh [--all] [--only CHECK | --not CHECK]" >&2; exit 2; }
+while [ $# -gt 0 ]; do
+    case $1 in
+    --all) all=yes ;;
+    --only) [ $# -ge 2 ] && [ -z "$only$not" ] || usage; only=$2; shift ;;
+    --not) [ $# -ge 2 ] && [ -z "$only$not" ] || usage; not=$2; shift ;;
+    *) usage ;;
+    esac
+    shift
+done
+if [ -n "$only$not" ] && [ ! -x "scripts/$only$not" ]; then
+    echo "ci.sh: there is no scripts/$only$not" >&2
+    exit 2
+fi
 [ "${PIPEOS_CI_ALL:-}" != 1 ] || all=yes
 changed=$(mktemp)
 trap 'rm -rf "$PIPEOS_TRIAL" "$changed"' EXIT
@@ -74,6 +90,10 @@ skipped=0
 began=$(date +%s)
 for c in scripts/check-*; do
     [ -x "$c" ] || continue
+    # another machine's share of the run: not run here, and not counted
+    if [ "$c" = "scripts/$not" ] || { [ -n "$only" ] && [ "$c" != "scripts/$only" ]; }; then
+        continue
+    fi
     if ! reaches "$c"; then
         skipped=$((skipped + 1))
         echo "-- $c: skipped, none of its inputs changed"

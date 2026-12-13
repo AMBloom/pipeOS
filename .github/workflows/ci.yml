@@ -9,6 +9,12 @@ name: ci-next
 # should not have been, and two changes that each passed and break together.
 # It is on each merge and not nightly because a scheduled workflow runs only
 # from the default branch, which is `main`.
+#
+# The run is shared between two builders, side by side: one has
+# scripts/check-start, which starts virtual machines and takes longer than
+# every other check together, and one has the rest. Each builds the image
+# for itself. Nothing is checked less; a pull request waits for the longer
+# of the two, not for their sum.
 on:
   pull_request:
     branches: ["next"]
@@ -26,6 +32,16 @@ permissions:
 
 jobs:
   checks:
+    strategy:
+      # one failing does not stop the other: both results are wanted
+      fail-fast: false
+      matrix:
+        include:
+          - share: start
+            which: --only check-start
+          - share: rest
+            which: --not check-start
+    name: checks (${{ matrix.share }})
     runs-on: ubuntu-latest
     steps:
       # the whole history, so scripts/ci.sh can find where the change left
@@ -42,11 +58,12 @@ jobs:
           key: alpine-packages-${{ hashFiles('image/*.lock', 'image/apk-tools') }}
       # scripts/check-start starts the image in a virtual machine. The UEFI
       # firmware it starts a stick with is a locked package, not Ubuntu's.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86
+      - if: matrix.share == 'start'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86
       # The virtual machines are emulated here, without KVM. This builder is
       # itself a virtual machine, and with KVM inside it the machine's
       # firmware twice stopped before it reached GRUB (#465, #468). Emulated
       # is what the one-CPU run before every push does too (CLAUDE.md).
-      - run: sh scripts/ci.sh ${{ github.event_name == 'push' && '--all' || '' }}
+      - run: sh scripts/ci.sh ${{ github.event_name == 'push' && '--all' || '' }} ${{ matrix.which }}
         env:
           PIPEOS_NO_KVM: "1"
