@@ -22,14 +22,15 @@
 # The image also holds the start-up image a box starts from,
 # boot/initramfs-pipeos: image/startup/init, the image's own busybox and the
 # drivers image/startup/modules names, written by pipeos-cpio (crates/release),
-# which is built here and stays out of the image.
+# which is built here and stays out of the image. So does pipeos-sign, which
+# signs the image afterwards (docs/releases.md).
 #
 # The programs hold one library that is C (aws-lc, docs/core.md section 9).
 # It is compiled by the compiler image/tools.lock names, set out by
 # scripts/c-compiler, so the programs do not depend on this machine's.
 #
 # Leaves in OUT: source/ (the export), packages/ and tool-packages/ (the
-# locked packages), c-compiler/, pipeos, pipeosd and pipeos-cpio, VERSION,
+# locked packages), c-compiler/, pipeos, pipeosd, pipeos-cpio and pipeos-sign, VERSION,
 # and the image.
 #
 # Two options exist for scripts/check-release, which tries this on a scratch
@@ -107,7 +108,7 @@ target=x86_64-unknown-linux-musl
 . "$out/c-compiler/env"
 ( cd "$out/source" && cargo build --locked --release --target "$target" )
 
-for bin in pipeos pipeosd pipeos-cpio; do
+for bin in pipeos pipeosd pipeos-cpio pipeos-sign; do
     cp "$out/target/$target/release/$bin" "$out/$bin"
 done
 # the programs must say the version they were built as

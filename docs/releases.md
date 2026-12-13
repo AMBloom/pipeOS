@@ -171,6 +171,33 @@ yet; this is what they do when they are.
 - A box installs nothing for which either signature fails (#360), and
   nothing its Owner has not asked for (#376).
 
+## The release keys
+
+Built for #360. The keys themselves are not made yet: Sam makes them, once.
+
+- There are two, one Ed25519 and one ML-DSA-87. Each is a secret of 32
+  bytes, from which the whole key is worked out, and a public key.
+- **The public keys are files in the image**,
+  `/etc/pipeos/release-keys/ed25519` and `/etc/pipeos/release-keys/ml-dsa-87`,
+  in hexadecimal. In the repository they are under `image/system`, so they
+  are in the tagged commit like every other file of the image, and
+  `scripts/assemble-image` makes no image without both.
+- `scripts/make-release-keys` makes them: the public keys into the
+  repository, the secrets into a directory outside it, to be put into the
+  repository's secrets as `PIPEOS_RELEASE_KEY_ED25519` and
+  `PIPEOS_RELEASE_KEY_ML_DSA_87`. It refuses when the repository already
+  has keys: a box trusts the keys its image carries and no others, so new
+  ones in their place would lock it out of every later release (#506).
+- `pipeos-sign`, built with the release and not put in the image, signs a
+  file with the two secrets (`sign`) and checks one against a directory of
+  public keys by a box's own rules (`check`). Those are steps 4 and 5
+  above.
+- **A trial build carries other keys**, `image/trial-keys`, whose secrets
+  are in the repository so that a check can sign what it gives a trial box.
+  `scripts/build-trial` puts them in place of the real ones. A release
+  cannot carry them by mistake: step 5 checks the real signature against
+  the keys in the image, and stops.
+
 ## The signature file
 
 Set here for #360. One format for everything that is signed: the image, the

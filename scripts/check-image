@@ -73,7 +73,8 @@ row "the image names no package repository: nothing in it can upgrade its packag
 # every file is a locked package's, or ours, or on the short list of files
 # package scripts write; links need no owner
 awk '/^F:/{d=substr($0,3)} /^R:/{print (d==""?"":d"/") substr($0,3)}' "$t/x/lib/apk/db/installed" | sort -u > "$t/owned"
-printf '%s\n' usr/bin/pipeos usr/sbin/pipeosd etc/pipeos-release boot/initramfs-pipeos > "$t/ours"
+printf '%s\n' usr/bin/pipeos usr/sbin/pipeosd etc/pipeos-release boot/initramfs-pipeos \
+    etc/pipeos/release-keys/ed25519 etc/pipeos/release-keys/ml-dsa-87 > "$t/ours"
 ( cd image/system && find . -type f | sed 's|^\./||' ) >> "$t/ours"
 strays() { # strays GENERATED-LIST: files nobody accounts for
     grep -v '^[[:space:]]*#' "$1" | grep -v '^[[:space:]]*$' | sed 's/[.+]/\\&/g; s/\*/[^\/]*/g; s/^/^/; s/$/$/' > "$t/generated.re"
@@ -106,8 +107,9 @@ row "it holds the start-up image, with this commit's first program and list of d
 
 # the system's own files and the services that start
 unsq -q -n -d "$t/own" "$img" etc/init.d etc/runlevels >/dev/null 2>&1 || true
+# (not the release keys: a trial carries its own, and has a row below)
 same=yes
-for file in $(cd image/system && find . -type f | sed 's|^\./||'); do
+for file in $(cd image/system && find . -type f | sed 's|^\./||' | grep -v '^etc/pipeos/release-keys/'); do
     cmp -s "image/system/$file" "$t/own/$file" && awk -v f="$file" '$4 == f && $3 == "0/0" { ok = 1 } END { exit !ok }' "$t/entries" || same=no
 done
 [ "$same" = yes ] && grep -q '^- -rwxr-xr-x 0/0 etc/init.d/pipeos-data$' "$t/entries" && r=ok || r=no
@@ -122,6 +124,19 @@ row "the services it starts are exactly the ones image/services names" "$r"
 grep -qx 'pipeos:x:800:800:pipeOS:/var/empty:/sbin/nologin' "$t/x/etc/passwd" && grep -qx 'pipeos:x:800:' "$t/x/etc/group" \
     && grep -qx 'pipeos:!::0:::::' "$t/x/etc/shadow" && [ "$(grep -c ':800:' "$t/x/etc/passwd")" = 1 ] && r=ok || r=no
 row "it has the user pipeos, number 800, with no password and no shell, and no other user with that number" "$r"
+
+# both release keys are in it (#360): the image, signed with the secrets
+# those keys belong to, checks against the keys it carries itself, and
+# signed with any other secret does not. This is the release workflow's own
+# last step (docs/releases.md), with the trial's keys.
+unsq -q -n -d "$t/k" "$img" etc/pipeos/release-keys >/dev/null 2>&1 || true
+cp "$img" "$t/signed.img"
+sign() { PIPEOS_RELEASE_KEY_ED25519=$1 PIPEOS_RELEASE_KEY_ML_DSA_87=$2 "$a/pipeos-sign" sign image "$t/signed.img"; }
+checks() { "$a/pipeos-sign" check image "$t/signed.img" "$t/k/etc/pipeos/release-keys" 2>"$t/sign.log"; }
+ed=$(cat image/trial-keys/ed25519.seed); ml=$(cat image/trial-keys/ml-dsa-87.seed)
+if sign "$ed" "$ml" && checks && sign "$ed" "$ed" && ! checks && grep -q 'rule 4: the ml-dsa-87 signature' "$t/sign.log"; then r=ok; else r=no; cat "$t/sign.log" 2>/dev/null; fi
+row "it carries both release keys: signed with their secrets it checks against them, and with another secret it does not" "$r"
+rm -rf "$t/signed.img" "$t/signed.img.sig" "$t/k"
 
 # the image's size, printed so that a change shows. A slot is 3072 MB; the
 # bound is far below that, so that growth is noticed long before it matters.
