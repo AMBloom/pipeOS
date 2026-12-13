@@ -11,6 +11,14 @@
 # builds a release. The commit carries the time of this checkout's last
 # commit, so the same files give the same image.
 #
+# A trial carries the trial's release keys, image/trial-keys, in place of
+# the real ones: their secrets are in this repository for anyone to read,
+# so that a check can sign what it gives a trial box. An image that carries
+# them is one anybody can update, which is why it is never published; and a
+# release cannot carry them by mistake, because the release's signature,
+# made with the real keys, would not check against them
+# (docs/releases.md).
+#
 # With --once, an OUT that already holds a finished trial of VERSION is left
 # as it is and nothing is built. That is for the checks: scripts/ci.sh makes
 # one new directory for a run and names it in PIPEOS_TRIAL, and each check
@@ -36,6 +44,10 @@ g() {
     GIT_AUTHOR_DATE="$when +0000" GIT_COMMITTER_DATE="$when +0000" \
         git -C "$t/repo" -c user.name=trial -c user.email=trial@invalid -c init.defaultBranch=next "$@"
 }
+keys=$t/repo/image/system/etc/pipeos/release-keys
+rm -rf "$keys"
+mkdir -p "$keys"
+cp image/trial-keys/ed25519 image/trial-keys/ml-dsa-87 "$keys/"
 g init -q
 g checkout -q -b next 2>/dev/null || true
 g add -A

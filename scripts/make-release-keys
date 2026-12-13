@@ -1,0 +1,42 @@
+#!/bin/sh
+# Make the two release keys, once (#360, decided 2026-12-12: Sam makes them,
+# on his own machine).
+#
+#   scripts/make-release-keys SECRETS
+#
+# SECRETS is a new directory, outside this repository, for the two secrets:
+# SECRETS/ed25519.seed and SECRETS/ml-dsa-87.seed. Each goes into the
+# repository's secrets on GitHub, where the release workflow signs with it:
+# PIPEOS_RELEASE_KEY_ED25519 and PIPEOS_RELEASE_KEY_ML_DSA_87. This script
+# sends nothing anywhere; the last lines it prints say how.
+#
+# The two public keys are written into image/system/etc/pipeos/release-keys,
+# to be committed: every image built from then on carries them, and a box
+# takes only what both signed.
+#
+# Refused when the image already has release keys. A box in use trusts the
+# keys its image carries and no others, so new keys in their place would
+# lock every such box out of every later release. Replacing a key is its own
+# piece of work (#506).
+set -eu
+[ $# -eq 1 ] || { echo "usage: scripts/make-release-keys SECRETS" >&2; exit 2; }
+no() { echo "make-release-keys: refused: $*" >&2; exit 1; }
+cd "$(dirname "$0")/.."
+public=image/system/etc/pipeos/release-keys
+[ ! -e "$public" ] || no "$public is already there: this repository has its release keys"
+[ ! -e "$1" ] || no "$1 is already there"
+mkdir -p "$(dirname "$1")"
+secrets=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+case $secrets/ in "$PWD"/*) no "$1 is inside this repository: the secrets must not be where they can be committed" ;; esac
+
+cargo run --quiet --locked --release -p release --bin pipeos-sign -- keys "$secrets"
+mkdir -p "$public"
+mv "$secrets/ed25519" "$secrets/ml-dsa-87" "$public/"
+cat <<SAID
+make-release-keys: the public keys are in $public. Commit them.
+The secrets are in $secrets. Give each to the repository, then keep or
+destroy the files as you decide: whoever holds both can sign a release.
+
+  gh secret set PIPEOS_RELEASE_KEY_ED25519 < $secrets/ed25519.seed
+  gh secret set PIPEOS_RELEASE_KEY_ML_DSA_87 < $secrets/ml-dsa-87.seed
+SAID

@@ -21,6 +21,7 @@
 
 use std::fmt;
 use std::io::{self, Read};
+use std::path::Path;
 
 use crypto::{Algorithm, Sha512, SigningKey};
 use serde::{Deserialize, Serialize};
@@ -69,6 +70,37 @@ pub struct Keys {
 }
 
 impl Keys {
+    /// Where the running image keeps them: one file for each algorithm,
+    /// named as the algorithm is, holding the key in hexadecimal.
+    pub const IN_THE_IMAGE: &'static str = "/etc/pipeos/release-keys";
+
+    /// Reads the two keys from a directory laid out as [`Self::IN_THE_IMAGE`].
+    ///
+    /// # Errors
+    ///
+    /// When either file cannot be read or is not a key of its algorithm's
+    /// length in hexadecimal.
+    pub fn read(directory: &Path) -> io::Result<Self> {
+        let key = |algorithm: Algorithm| {
+            let path = directory.join(algorithm.name());
+            let not_a_key = || {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{} is not an {algorithm} public key in hexadecimal", path.display()),
+                )
+            };
+            let text = std::fs::read_to_string(&path)
+                .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+            from_hex(text.trim_end_matches('\n'))
+                .filter(|key| key.len() == algorithm.public_key_len())
+                .ok_or_else(not_a_key)
+        };
+        Ok(Self {
+            ed25519: key(Algorithm::Ed25519)?,
+            ml_dsa_87: key(Algorithm::MlDsa87)?,
+        })
+    }
+
     fn of(&self, algorithm: Algorithm) -> &[u8] {
         match algorithm {
             Algorithm::Ed25519 => &self.ed25519,
@@ -313,7 +345,9 @@ pub fn write(purpose: Purpose, size: u64, sha512: &[u8; 64], keys: &[SigningKey;
     Ok(line)
 }
 
-fn hex(bytes: &[u8]) -> String {
+/// Bytes as lower-case hexadecimal.
+#[must_use]
+pub fn hex(bytes: &[u8]) -> String {
     use fmt::Write as _;
     let mut text = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -322,8 +356,10 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
-/// Lower-case hexadecimal only: each value has one spelling.
-fn from_hex(text: &str) -> Option<Vec<u8>> {
+/// The bytes a text spells in hexadecimal. Lower case only: each value has
+/// one spelling.
+#[must_use]
+pub fn from_hex(text: &str) -> Option<Vec<u8>> {
     let digit = |c: u8| match c {
         b'0'..=b'9' => Some(c - b'0'),
         b'a'..=b'f' => Some(c - b'a' + 10),
