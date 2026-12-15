@@ -1,0 +1,97 @@
+#!/bin/sh
+# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ scripts/door-stand-ins scripts/as-root image/tools.lock scripts/c-compiler scripts/fetch-packages
+#
+# Jobs and the assistant are not root (#438), tried with the real programs and
+# real users: pipeosd runs as root (scripts/as-root), the dashboard's user
+# asks it to run jobs, and a job and the assistant's user each try to read
+# what is not theirs. "Refused" is the system's own "Permission denied", for
+# a file that is there and that its owner can read.
+set -eu
+cd "$(dirname "$0")/.."
+
+if [ "${1:-}" != as-root ]; then
+    . scripts/door-stand-ins
+    # with processes of its own: pipeosd stops all that a job's user runs, and
+    # must not meet, or be held up by, anything else on this machine
+    scripts/as-root "$t" unshare --pid --fork --kill-child --mount-proc \
+        sh scripts/check-jobs as-root "$t" "$bin"
+    exit
+fi
+
+# In /tmp whatever TMPDIR says: every user here must be able to reach it, and
+# a home directory may be closed to them. It takes a few megabytes.
+sys=$2/sys
+t=$(mktemp -d /tmp/check-jobs.XXXXXX)
+pid=''
+trap 'kill -KILL $pid 2>/dev/null || true; rm -rf "$t"' EXIT
+cp "$3/pipeos" "$3/pipeosd" "$t/"
+mkdir "$t/data"
+chmod 0755 "$t" "$t/data"
+echo "/dev/sda4 $t/data ext4 rw,nosuid,nodev,noatime 0 0" > "$t/mounts"
+n=0; fail=0
+row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+as() { user=$1; shift; setpriv --reuid "$user" --regid "$user" --clear-groups "$@"; }
+ask() { out=$(as 800 "$t/pipeos" --socket "$t/run/door.sock" "$@" 2>&1) && rc=0 || rc=$?; }
+refusals() { echo "$1" | grep -c 'Permission denied' || true; }
+
+mkdir -m 0755 "$t/run"
+"$t/pipeosd" --allow-uid 800 --socket "$t/run/door.sock" --sys-root "$sys" --data-volume "$t/data" --mounts "$t/mounts" 2>"$t/run/log" &
+pid=$!
+i=0
+until ask version; echo "$out" | grep -q 'pipeosd [0-9u]'; do
+    i=$((i + 1)); [ "$i" -lt 200 ] || { echo "pipeosd did not start"; cat "$t/run/log"; exit 1; }
+    sleep 0.05
+done
+ask name front-desk
+echo vault-secret > "$t/data/vault/key"
+echo certificate-key > "$t/data/certificate/key"
+chown 800:800 "$t/data/certificate/key"
+# as a careless program would leave them: the directory alone must hold
+chmod 0644 "$t/data/vault/key" "$t/data/certificate/key" "$t/data/state/name"
+
+# a job that keeps a file of its own, says who it is, and leaves a program
+# running behind it
+cat > "$t/first" <<'JOB'
+#!/bin/sh
+echo timesheets > mine && cat mine
+id -u; id -G
+grep NoNewPrivs /proc/self/status
+sleep 300 &
+JOB
+ask set-job first "$t/first"
+ask run-job first; first=$out
+job=$(stat -c %u "$t/data/jobs/first/files")
+[ "$rc" = 0 ] && [ "$job" -ge 10000 ] && [ "$first" = "timesheets
+$job
+$job
+NoNewPrivs:	1" ] && r=ok || { r=no; echo "$out"; }
+row "a job runs as a user of its own, in no other group and with no way to gain privilege, and keeps files" "$r"
+left=0
+for status in /proc/[0-9]*/status; do
+    if grep -q "^Uid:	$job	" "$status" 2>/dev/null; then left=$((left + 1)); fi
+done
+[ "$left" = 0 ] && r=ok || r=no
+row "what a job left running is stopped when the job ends" "$r"
+
+cat > "$t/second" <<JOB
+#!/bin/sh
+cat "$t/data/jobs/first/files/mine"
+cat "$t/data/jobs/first/run"
+ls "$t/data/jobs/first"
+cat "$t/data/vault/key"
+cat "$t/data/certificate/key"
+id -u
+JOB
+ask set-job second "$t/second"
+ask run-job second
+[ "$(refusals "$out")" = 5 ] && [ "$(echo "$out" | wc -l)" = 6 ] && [ "$(echo "$out" | tail -n 1)" != "$job" ] \
+    && [ "$(as "$job" cat "$t/data/jobs/first/files/mine")" = timesheets ] && r=ok || { r=no; echo "$out"; }
+row "a job is refused another job's folder, the vault and the certificate key" "$r"
+
+out=$(as 801 cat "$t/data/certificate/key" "$t/data/state/name" 2>&1) || true
+[ "$(refusals "$out")" = 2 ] && [ "$(echo "$out" | wc -l)" = 2 ] \
+    && [ "$(as 800 cat "$t/data/certificate/key")" = certificate-key ] && grep -q front-desk "$t/data/state/name" && r=ok || { r=no; echo "$out"; }
+row "the assistant's user is refused the certificate key and the saved state" "$r"
+
+echo "$((n))/$n rows run"
+exit "$fail"

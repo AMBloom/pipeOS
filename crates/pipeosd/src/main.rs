@@ -8,6 +8,7 @@ mod boot;
 mod caller;
 mod hardware;
 mod health;
+mod jobs;
 mod slots;
 mod state;
 
@@ -158,6 +159,9 @@ fn serve(settings: Settings) -> io::Result<()> {
     if !matches!(start, Some(boot::Start::WrongSlot | boot::Start::WrongSlotAgain)) {
         meet_saved_state(&settings, after_rejected_update(start.as_ref()));
     }
+    if let Err(why) = close_directories(&settings) {
+        eprintln!("pipeosd: {why}");
+    }
     let listener = listen(&settings.socket)?;
     eprintln!(
         "pipeosd: listening on {} for user {}",
@@ -294,10 +298,34 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
                 Err(e) => Response::Refused { reason: e.to_string() },
             }
         }
+        Request::SetJob { job, script } => match with_jobs(job, settings, |data| jobs::set(data, job, script)) {
+            Ok(()) => Response::JobSaved { job: job.clone() },
+            Err(reason) => Response::Refused { reason },
+        },
+        Request::RunJob { job } => match with_jobs(job, settings, |data| jobs::run(data, job, door::JOB_LIMIT)) {
+            Ok(jobs::Ran { code, output }) => Response::JobRan { code, output },
+            Err(reason) => Response::Refused { reason },
+        },
         Request::Health {} => Response::Health {
             verdict: health::verdict(health::checks(&places(settings)), settings.health_limit),
         },
     }
+}
+
+/// Does `work` for a job, on a data volume that is mounted and whose other
+/// directories are closed to the job; otherwise says why not.
+fn with_jobs<T>(job: &str, settings: &Settings, work: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
+    if !state::is_a_box_name(job) {
+        return Err("a job's name is 1 to 63 of a to z, 0 to 9 and -, and does not begin or end with -".into());
+    }
+    close_directories(settings)?;
+    work(&settings.data_volume)
+}
+
+/// Closes the data volume's directories, if it is mounted.
+fn close_directories(settings: &Settings) -> Result<(), String> {
+    health::data_volume_is_mounted(&places(settings))?;
+    jobs::close_directories(&settings.data_volume, &settings.state_dir, settings.allow_uid)
 }
 
 /// Where the checks look.

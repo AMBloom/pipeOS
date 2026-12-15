@@ -124,6 +124,9 @@ row "the services it starts are exactly the ones image/services names" "$r"
 grep -qx 'pipeos:x:800:800:pipeOS:/var/empty:/sbin/nologin' "$t/x/etc/passwd" && grep -qx 'pipeos:x:800:' "$t/x/etc/group" \
     && grep -qx 'pipeos:!::0:::::' "$t/x/etc/shadow" && [ "$(grep -c ':800:' "$t/x/etc/passwd")" = 1 ] && r=ok || r=no
 row "it has the user pipeos, number 800, with no password and no shell, and no other user with that number" "$r"
+grep -qx 'pipeos-assistant:x:801:801:the assistant:/var/empty:/sbin/nologin' "$t/x/etc/passwd" \
+    && grep -qx 'pipeos-assistant:!::0:::::' "$t/x/etc/shadow" && [ "$(grep -c ':801:' "$t/x/etc/passwd")" = 1 ] && r=ok || r=no
+row "it has a user for the assistant, number 801, with no password and no shell, who is not the one pipeosd answers" "$r"
 
 # both release keys are in it (#360): the image, signed with the secrets
 # those keys belong to, checks against the keys it carries itself, and
