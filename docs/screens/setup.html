@@ -8,32 +8,32 @@
 <link rel="stylesheet" href="box.css">
 </head>
 <body>
-<style>.setup-step > * + * { margin-top: 1.5rem; } .slab > h1 { margin: 0; }</style>
 <main class="setup">
-<section data-state="name" class="setup-step"><ol class="steps" aria-label="Step 1 of 6"><li class="now"></li><li class=""></li><li class=""></li><li class=""></li><li class=""></li><li class=""></li></ol><h1>Name this box.</h1><p>People will reach it by this name on your network.</p>
+<section data-state="name" class="setup-step"><p class="steps"><span>step 1 of 6</span><i aria-hidden="true"><b>■</b>□□□□□</i></p><h1>Name this box.</h1><p>People will reach it by this name on your network.</p>
 <div><label for="n">Name</label><input id="n" type="text" value="front-office" autocapitalize="none" spellcheck="false"><p class="hint">Small letters, numbers and dashes. The address will be front-office.local</p></div><div class="acts"><button class="btn main" data-go="you">Continue</button></div></section>
-<section data-state="you" class="setup-step"><ol class="steps" aria-label="Step 2 of 6"><li class="done"></li><li class="now"></li><li class=""></li><li class=""></li><li class=""></li><li class=""></li></ol><h1>Make your sign-in.</h1><p>You will be this box’s Owner. You can add a second Owner later, so it does not depend on one person.</p>
+<section data-state="you" class="setup-step"><p class="steps"><span>step 2 of 6</span><i aria-hidden="true"><b>■■</b>□□□□</i></p><h1>Make your sign-in.</h1><p>You will be this box’s Owner. You can add a second Owner later, so it does not depend on one person.</p>
 <div><label for="u">Your name</label><input id="u" type="text" autocomplete="name"></div>
 <div><label for="p">Password</label><input id="p" type="password" autocomplete="new-password"><p class="hint">12 characters or more. Four ordinary words work well.</p></div><div class="acts"><button class="btn main" data-go="code">Continue</button><button class="btn" data-go="name">Back</button></div></section>
-<section data-state="code" class="setup-step"><ol class="steps" aria-label="Step 3 of 6"><li class="done"></li><li class="done"></li><li class="now"></li><li class=""></li><li class=""></li><li class=""></li></ol><h1>Keep this code.</h1><p>It is the only way in if every Owner forgets their password, or if this box is replaced. Nobody else has it, including us.</p>
-<p class="code">harbor-40 violet-17<br>anchor-62 maple-08</p>
+<section data-state="code" class="setup-step"><p class="steps"><span>step 3 of 6</span><i aria-hidden="true"><b>■■■</b>□□□</i></p><h1>Keep this code.</h1><p>It is the only way in if every Owner forgets their password, or if this box is replaced. Nobody else has it, including us.</p>
+<div class="pane"><h2>recovery code</h2><p class="code">harbor-40 violet-17<br>anchor-62 maple-08</p></div>
 <p>Write it on paper and keep it away from the box.</p>
 <label class="choice"><input type="checkbox" id="have"><span><b>I have written it down</b>It is not shown again.</span></label><div class="acts"><button class="btn main" data-go="backup" disabled id="next">Continue</button><button class="btn" data-go="you">Back</button></div></section>
-<section data-state="backup" class="setup-step"><ol class="steps" aria-label="Step 4 of 6"><li class="done"></li><li class="done"></li><li class="done"></li><li class="now"></li><li class=""></li><li class=""></li></ol><h1>Where should backups go?</h1><p>The box runs from one USB stick. If that stick breaks, the backup is what brings your work back.</p>
+<section data-state="backup" class="setup-step"><p class="steps"><span>step 4 of 6</span><i aria-hidden="true"><b>■■■■</b>□□</i></p><h1>Where should backups go?</h1><p>The box runs from one USB stick. If that stick breaks, the backup is what brings your work back.</p>
 <div><label class="choice"><input type="radio" name="b" checked><span><b>The USB drive plugged in now</b>SanDisk, 256 GB, empty</span></label>
 <label class="choice"><input type="radio" name="b"><span><b>A folder on your office’s server</b>You will need its address and a password</span></label>
 <label class="choice"><input type="radio" name="b"><span><b>A second disk inside this box</b>None found</span></label></div><div class="acts"><button class="btn main" data-go="notices">Make the first backup</button><button class="btn" data-go="code">Back</button></div></section>
-<section data-state="notices" class="setup-step"><ol class="steps" aria-label="Step 5 of 6"><li class="done"></li><li class="done"></li><li class="done"></li><li class="done"></li><li class="now"></li><li class=""></li></ol><h1>When an update is ready</h1><p>The box never installs one by itself. You press the button. How should it tell you?</p>
+<section data-state="notices" class="setup-step"><p class="steps"><span>step 5 of 6</span><i aria-hidden="true"><b>■■■■■</b>□</i></p><h1>When an update is ready</h1><p>The box never installs one by itself. You press the button. How should it tell you?</p>
 <div><label class="choice"><input type="radio" name="t" checked><span><b>Show it on the first screen</b>Nothing is sent anywhere</span></label>
 <label class="choice"><input type="radio" name="t"><span><b>Also send me a pipe message</b>Needs a pipe account</span></label></div><div class="acts"><button class="btn main" data-go="finish">Continue</button><button class="btn" data-go="backup">Back</button></div></section>
-<section data-state="finish" class="setup-step"><ol class="steps" aria-label="Step 7 of 6"><li class="done"></li><li class="done"></li><li class="done"></li><li class="done"></li><li class="done"></li><li class="done"></li></ol>
-<div class="slab"><h1>front-office is ready.</h1><p>Health check passed. First backup made at 10:42.</p></div>
-<div class="panel"><h2>What it does</h2><p>Runs your office’s routine jobs on time, and holds each result until a person approves it.</p>
-<h2>What it never does</h2><p>Change files on your server, publish a result nobody approved unless you trust that job, or update without you.</p>
-<h2>What leaves it</h2><p>One question to our download address: is there a newer version? Nothing else, until you turn something on.</p></div>
+<section data-state="finish" class="setup-step"><p class="steps"><span>step 6 of 6</span><i aria-hidden="true"><b>■■■■■■</b></i></p>
+<h1>front-office is ready.</h1>
+<ul class="checks"><li><b>health</b><span>all checks passed</span><span class="st ok">[  ok  ]</span></li><li><b>first backup</b><span>made at 10:42</span><span class="st ok">[  ok  ]</span></li><li><b>recovery code</b><span>you have it on paper</span><span class="st ok">[  ok  ]</span></li></ul>
+<div class="pane"><h2>What it does</h2><p>Runs your office’s routine jobs on time, and holds each result until a person approves it.</p></div>
+<div class="pane"><h2>What it never does</h2><p>Change files on your server, publish a result nobody approved unless you trust that job, or update without you.</p></div>
+<div class="pane"><h2>What leaves it</h2><p>One question to our download address: is there a newer version? Nothing else, until you turn something on.</p></div>
 <div class="acts"><a class="btn main" href="index.html#quiet">Open the first screen</a></div></section>
-<section data-state="tpm" class="setup-step"><div class="slab wrong"><h1>Setup cannot go on yet.</h1><p>This machine’s security chip is off. The box uses it to lock your passwords to this machine.</p></div>
-<div class="panel"><h2>Turn it on</h2><ol class="bullets" style="list-style:decimal"><li>Connect a screen and a keyboard to the box.</li><li>Restart it and press F1 until a menu opens.</li><li>Open Security, then Security Chip, and choose Enabled.</li><li>Press F10 to save. The box restarts and setup continues here.</li></ol></div>
+<section data-state="tpm" class="setup-step"><div class="pane fail-pane"><h2>security chip</h2><h1>Setup cannot go on yet.</h1><p>This machine’s security chip is off. The box uses it to lock your passwords to this machine.</p></div>
+<div class="pane"><h2>Turn it on</h2><ol class="bullets num"><li>Connect a screen and a keyboard to the box.</li><li>Restart it and press F1 until a menu opens.</li><li>Open Security, then Security Chip, and choose Enabled.</li><li>Press F10 to save. The box restarts and setup continues here.</li></ol></div>
 <div class="acts"><button class="btn main" data-go="name">Check again</button></div></section>
 </main>
 <div class="preview" role="navigation" aria-label="Preview"><a href="index.html">First screen</a><a href="updates.html">Updates</a><a href="setup.html" aria-current="true">Setup</a><span>Show:</span><a href="#name">1</a><a href="#you">2</a><a href="#code">3</a><a href="#backup">4</a><a href="#notices">5</a><a href="#finish">6</a><a href="#tpm">Chip is off</a></div>

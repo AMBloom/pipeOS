@@ -16,7 +16,7 @@
 <main>
 <h1>Updates</h1>
 
-<section class="panel" data-state="available busy">
+<section class="pane" data-state="available busy">
 <h2>2027.04 is ready</h2>
 <p>What changes for you:</p>
 <ul class="bullets">
@@ -24,46 +24,47 @@
 <li>The Review page shows a PDF without downloading it.</li>
 <li>Fixed: a backup to a full drive was reported as done.</li>
 </ul>
-<p class="note" data-state="busy">Waiting for Weekly timesheets to finish. It started at 16:00 and usually takes 40 seconds.</p>
+<p class="wait" data-state="busy">Waiting for Weekly timesheets to finish. It started at 16:00 and usually takes 40 seconds.</p>
 <p class="quiet">The box restarts once and is away for a few minutes. If the new version is not healthy, the box returns to 2027.03 by itself.</p>
 <div class="acts"><button class="btn main" data-state="available" data-open="install">Install 2027.04</button><button class="btn" data-state="busy" disabled>Install 2027.04</button></div>
 </section>
 
-<section class="panel" data-state="installing">
+<section class="pane" data-state="installing">
 <h2>Installing 2027.04</h2>
 <p>Writing the new version beside the one in use. The box still works.</p>
 <progress max="100" value="62" aria-label="62 percent written"></progress>
 <ol class="rows">
-<li><div class="grow"><h3>Download and check both signatures</h3></div><span>Now, 62%</span></li>
-<li><div class="grow"><h3>Copy your settings, in case</h3></div><span class="quiet">Next</span></li>
-<li><div class="grow"><h3>Restart and check its health</h3></div><span class="quiet">Then</span></li>
+<li><div class="grow"><h3>Download and check both signatures</h3></div><span class="st wait">[ 62%  ]</span></li>
+<li><div class="grow"><h3>Copy your settings, in case</h3></div><span class="st quiet">[ next ]</span></li>
+<li><div class="grow"><h3>Restart and check its health</h3></div><span class="st quiet">[ then ]</span></li>
 </ol>
 <p class="quiet">If the power goes out, the box starts the version it has now.</p>
 </section>
 
-<section class="slab look" data-state="rejected">
-<h1 style="font-size:1.75rem">2027.04 did not work. The box is back on 2027.03.</h1>
+<section class="pane" data-state="rejected">
+<h2>2027.04</h2>
+<h1>2027.04 did not work. The box is back on 2027.03.</h1>
 <p>It started, and could not reach the shared folder. Your jobs, people and files are as they were before the update. 2027.04 will not be tried again unless you ask.</p>
-<button class="btn" data-go="available">See 2027.04 again</button>
+<div class="acts"><button class="btn" data-go="available">See 2027.04 again</button></div>
 </section>
 
-<section class="panel" data-state="kept">
+<section class="pane" data-state="kept">
 <h2>This box is up to date</h2>
 <p>2027.03 is the newest version. Checked today at 09:12.</p>
 </section>
 
-<section class="panel" data-state="available busy kept">
+<section class="pane" data-state="available busy kept">
 <h2>Go back to 2027.02</h2>
 <p>For when a version works and is still worse for you. 2027.02 is kept on the box, so this needs no download.</p>
 <div class="acts"><button class="btn" data-open="back">Go back to 2027.02</button></div>
 </section>
 
-<section>
+<section class="pane">
 <h2>Versions on this box</h2>
 <ul class="rows">
-<li data-state="rejected"><span class="when nums">2027.04</span><div class="grow">Tried today at 18:02 and rejected: the shared folder could not be reached</div></li>
-<li><span class="when nums">2027.03</span><div class="grow">In use since 2 March</div></li>
-<li data-state="available busy kept"><span class="when nums">2027.02</span><div class="grow">The one before, kept to go back to</div></li>
+<li data-state="rejected"><span class="when nums">2027.04</span><div class="grow">Today 18:02. No shared folder</div><span class="st fail">[ rejected ]</span></li>
+<li><span class="when nums">2027.03</span><div class="grow">In use since 2 March</div><span class="st ok">[ running ]</span></li>
+<li data-state="available busy kept"><span class="when nums">2027.02</span><div class="grow">The one before, kept to go back to</div><span class="st quiet">[ kept ]</span></li>
 </ul>
 </section>
 </main>
@@ -77,7 +78,7 @@
 <dialog id="back" aria-labelledby="ba-h">
 <h2 id="ba-h">Go back to 2027.02?</h2>
 <p>The box restarts once. Jobs, people and files stay.</p>
-<p class="note"><b>Lost:</b> changes made to schedules since 2 March. 2027.02 cannot read them, so schedules go back to how they were that day.</p>
+<p class="wait"><b>Lost:</b> changes made to schedules since 2 March. 2027.02 cannot read them, so schedules go back to how they were that day.</p>
 <div class="acts"><button class="btn main" data-close>Go back to 2027.02</button><button class="btn" data-close>Stay on 2027.03</button></div>
 </dialog>
 <div class="preview" role="navigation" aria-label="Preview"><a href="index.html">First screen</a><a href="updates.html" aria-current="true">Updates</a><a href="setup.html">Setup</a><span>Show:</span><a href="#available">Ready</a><a href="#busy">Job running</a><a href="#installing">Installing</a><a href="#rejected">Rejected</a><a href="#kept">Up to date</a></div>

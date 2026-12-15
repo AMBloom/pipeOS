@@ -14,21 +14,22 @@
 <nav aria-label="Pages"><ul><li><a href="index.html" aria-current="page">Home</a></li><li><a href="#">Jobs</a></li><li><a href="#">Review<span class="count" data-state="ready attention" aria-label="2 waiting">2</span></a></li><li><a href="#">Requests</a></li><li><a href="#">Files</a></li><li><a href="#">Notices</a></li></ul><ul><li><a href="updates.html">Updates</a></li><li><a href="#">System</a></li><li><a href="#">Users</a></li><li><a href="#">Secrets</a></li><li><a href="#">Usage</a></li></ul><ul><li><a href="#">What leaves this box</a></li><li><a href="#">Settings</a></li><li><a href="#">Manual</a></li></ul></nav>
 </div>
 <main>
-<section class="slab" data-state="ready">
+<section class="pane" data-state="ready quiet">
+<h2>Status</h2>
 <h1>This box is working.</h1>
-<p>Checked 2 minutes ago. Last backup today at 02:10, to the USB drive.</p>
+<ul class="checks"><li><b>backup</b><span>today 02:10, to the USB drive</span><span class="st ok">[  ok  ]</span></li><li><b>storage</b><span>182 GB free of 256</span><span class="st ok">[  ok  ]</span></li><li><b>shared folder</b><span>reachable</span><span class="st ok">[  ok  ]</span></li><li><b>version</b><span>2027.03, the newest you have installed</span><span class="st ok">[  ok  ]</span></li></ul>
+<p class="quiet">Checked 2 minutes ago.</p>
 </section>
-<section class="slab" data-state="quiet">
-<h1>This box is working.</h1>
-<p>Checked 2 minutes ago. Last backup today at 02:10, to the USB drive. Nothing needs you.</p>
-</section>
-<section class="slab wrong" data-state="attention">
+<section class="pane fail-pane" data-state="attention">
+<h2>Status</h2>
 <h1>Backup failed at 02:10.</h1>
-<p>Drive not found. Plug it in and press Back up now. Everything else is working.</p>
-<button class="btn">Back up now</button>
+<p>Drive not found. Plug it in and press Back up now.</p>
+<div class="acts"><button class="btn main">Back up now</button></div>
+<ul class="checks"><li><b>backup</b><span>drive not found</span><span class="st fail">[ fail ]</span></li><li><b>storage</b><span>182 GB free of 256</span><span class="st ok">[  ok  ]</span></li><li><b>shared folder</b><span>reachable</span><span class="st ok">[  ok  ]</span></li><li><b>version</b><span>2027.03, the newest you have installed</span><span class="st ok">[  ok  ]</span></li></ul>
+<p class="quiet">Checked 2 minutes ago.</p>
 </section>
 
-<section data-state="ready attention">
+<section class="pane" data-state="ready attention">
 <h2>Needs you</h2>
 <ul class="rows">
 <li><div class="grow"><h3>Weekly timesheets</h3><p class="quiet">2 files waiting for review since Friday 16:04</p></div><a class="btn main" href="#">Review</a></li>
@@ -37,12 +38,12 @@
 </ul>
 </section>
 
-<section>
+<section class="pane">
 <h2>Do now</h2>
 <div class="acts"><button class="btn" data-open="run">Run a job</button><button class="btn" data-state="ready quiet">Back up</button><a class="btn" href="updates.html#kept">Go back to 2027.02</a></div>
 </section>
 
-<section>
+<section class="pane">
 <h2>Next runs</h2>
 <ul class="rows">
 <li><span class="when nums">Today 16:00</span><div class="grow"><h3>Weekly timesheets</h3><p class="quiet">Result waits for review</p></div></li>
