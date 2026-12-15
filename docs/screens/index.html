@@ -2,65 +2,109 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>front-office: pipeOS first screen</title>
-<meta name="claude:search" content="Drawn screens of the pipeOS box dashboard in the quiet and solid look: a first screen with one verdict, what needs the owner and one-press actions, with linked Updates and setup screens, in light and dark.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<title>front-office</title>
 <link rel="stylesheet" href="box.css">
 </head>
 <body>
 <div class="frame">
-<div class="side">
-<div class="top"><p class="name">front-office<small>pipeOS 2027.03</small></p><button class="btn menu" aria-expanded="false">Menu</button></div>
-<nav aria-label="Pages"><ul><li><a href="index.html" aria-current="page">Home</a></li><li><a href="#">Jobs</a></li><li><a href="#">Review<span class="count" data-state="ready attention" aria-label="2 waiting">2</span></a></li><li><a href="#">Requests</a></li><li><a href="#">Files</a></li><li><a href="#">Notices</a></li></ul><ul><li><a href="updates.html">Updates</a></li><li><a href="#">System</a></li><li><a href="#">Users</a></li><li><a href="#">Secrets</a></li><li><a href="#">Usage</a></li></ul><ul><li><a href="#">What leaves this box</a></li><li><a href="#">Settings</a></li><li><a href="#">Manual</a></li></ul></nav>
+<div class="side" id="side">
+<p class="name">front-office<small>pipeOS 2027.03</small></p>
+<nav aria-label="Pages">
+<ul>
+<li><a href="index.html" aria-current="page"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Home</a></li>
+<li><a href="#"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3.5 2"/></svg>Jobs</a></li>
+<li><a href="#"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H6a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-3M9 3h6v3H9zM8.5 14l2.5 2.500 4.500-5"/></svg>Review<span class="count" data-state="ready attention" aria-label="2 waiting">2</span></a></li>
+<li><a href="#"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11h-9l-4 4v-4H4z"/></svg>Requests</a></li>
+<li><a href="#"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a1 1 0 0 1 1-1h5l2 2.500h9a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg>Files</a></li>
+<li><a href="#"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.500 2h-15zM10 21h4"/></svg>Notices</a></li>
+</ul>
+<ul>
+<li><a href="updates.html"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.500v8M8.500 12.500l3.500 3.500 3.500-3.500"/></svg>Updates</a></li>
+<li><a href="#"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18v8H3zM6.500 12h.01M11 12h7"/></svg>System</a></li>
+<li><a href="#"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 20.500c.5-4 3.500-5.500 8-5.500s7.500 1.500 8 5.500"/></svg>Users</a></li>
+<li><a href="#"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 11a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9zM11.300 12.200L20 3.500M16 7.500l3 3"/></svg>Secrets</a></li>
+<li><a href="#"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V4M19 20v-10"/></svg>Usage</a></li>
+</ul>
+<ul>
+<li><a href="#"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c-5 5-5 13 0 18M12 3c5 5 5 13 0 18"/></svg>What leaves this box</a></li>
+<li><a href="#"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"/></svg>Settings</a></li>
+<li><a href="#"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6c-2-1.500-5-2-9-2v14c4 0 7 .5 9 2 2-1.500 5-2 9-2V4c-4 0-7 .5-9 2zM12 6v14"/></svg>Manual</a></li>
+</ul>
+</nav>
 </div>
 <main>
-<section class="pane" data-state="ready quiet">
-<h2>Status</h2>
-<h1>This box is working.</h1>
-<ul class="checks"><li><b>backup</b><span>today 02:10, to the USB drive</span><span class="st ok">[  ok  ]</span></li><li><b>storage</b><span>182 GB free of 256</span><span class="st ok">[  ok  ]</span></li><li><b>shared folder</b><span>reachable</span><span class="st ok">[  ok  ]</span></li><li><b>version</b><span>2027.03, the newest you have installed</span><span class="st ok">[  ok  ]</span></li></ul>
-<p class="quiet">Checked 2 minutes ago.</p>
+<header class="bar"><button class="btn flat menu" aria-expanded="false" aria-controls="side" aria-label="Pages"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><h1>Home</h1></header>
+<div class="column">
+<section class="hero" data-state="ready">
+<svg class="machine" viewBox="0 0 152 104" aria-hidden="true"><rect x="8" y="22" width="128" height="62" rx="11" fill="#17181c"/><rect x="8" y="16" width="128" height="62" rx="11" fill="#45474f"/><rect x="8" y="16" width="128" height="62" rx="11" fill="none" stroke="#fff" stroke-opacity=".13" stroke-width="2"/><g fill="#2b2c32"><rect x="56" y="30" width="66" height="5" rx="2.5"/><rect x="56" y="40" width="66" height="5" rx="2.5"/><rect x="56" y="50" width="66" height="5" rx="2.5"/><rect x="56" y="62" width="14" height="6" rx="1.5"/><rect x="75" y="62" width="14" height="6" rx="1.5"/></g><circle cx="32" cy="47" r="12" fill="#2b2c32"/><circle cx="32" cy="47" r="7" fill="none" stroke="#57e389" stroke-width="3"/><circle cx="130" cy="80" r="20" fill="#26a269" stroke="var(--window)" stroke-width="4"/><g transform="translate(116.800 66.800) scale(1.1)"><path d="M5 12.500l4.500 4.500L19 7" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g></svg>
+<h2>This box is working</h2>
+<p class="quiet">Last backup today at 02:10.</p>
 </section>
-<section class="pane fail-pane" data-state="attention">
-<h2>Status</h2>
-<h1>Backup failed at 02:10.</h1>
+<section class="hero" data-state="quiet">
+<svg class="machine" viewBox="0 0 152 104" aria-hidden="true"><rect x="8" y="22" width="128" height="62" rx="11" fill="#17181c"/><rect x="8" y="16" width="128" height="62" rx="11" fill="#45474f"/><rect x="8" y="16" width="128" height="62" rx="11" fill="none" stroke="#fff" stroke-opacity=".13" stroke-width="2"/><g fill="#2b2c32"><rect x="56" y="30" width="66" height="5" rx="2.5"/><rect x="56" y="40" width="66" height="5" rx="2.5"/><rect x="56" y="50" width="66" height="5" rx="2.5"/><rect x="56" y="62" width="14" height="6" rx="1.5"/><rect x="75" y="62" width="14" height="6" rx="1.5"/></g><circle cx="32" cy="47" r="12" fill="#2b2c32"/><circle cx="32" cy="47" r="7" fill="none" stroke="#57e389" stroke-width="3"/><circle cx="130" cy="80" r="20" fill="#26a269" stroke="var(--window)" stroke-width="4"/><g transform="translate(116.800 66.800) scale(1.1)"><path d="M5 12.500l4.500 4.500L19 7" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g></svg>
+<h2>This box is working</h2>
+<p class="quiet">Last backup today at 02:10. Nothing needs you.</p>
+</section>
+<section class="hero" data-state="attention">
+<svg class="machine" viewBox="0 0 152 104" aria-hidden="true"><rect x="8" y="22" width="128" height="62" rx="11" fill="#17181c"/><rect x="8" y="16" width="128" height="62" rx="11" fill="#45474f"/><rect x="8" y="16" width="128" height="62" rx="11" fill="none" stroke="#fff" stroke-opacity=".13" stroke-width="2"/><g fill="#2b2c32"><rect x="56" y="30" width="66" height="5" rx="2.5"/><rect x="56" y="40" width="66" height="5" rx="2.5"/><rect x="56" y="50" width="66" height="5" rx="2.5"/><rect x="56" y="62" width="14" height="6" rx="1.5"/><rect x="75" y="62" width="14" height="6" rx="1.5"/></g><circle cx="32" cy="47" r="12" fill="#2b2c32"/><circle cx="32" cy="47" r="7" fill="none" stroke="#ff6b5e" stroke-width="3"/><circle cx="130" cy="80" r="20" fill="#c01c28" stroke="var(--window)" stroke-width="4"/><g transform="translate(116.800 66.800) scale(1.1)"><path d="M12 6v7M12 17.500h.01" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g></svg>
+<h2>Backup failed at 02:10</h2>
 <p>Drive not found. Plug it in and press Back up now.</p>
-<div class="acts"><button class="btn main">Back up now</button></div>
-<ul class="checks"><li><b>backup</b><span>drive not found</span><span class="st fail">[ fail ]</span></li><li><b>storage</b><span>182 GB free of 256</span><span class="st ok">[  ok  ]</span></li><li><b>shared folder</b><span>reachable</span><span class="st ok">[  ok  ]</span></li><li><b>version</b><span>2027.03, the newest you have installed</span><span class="st ok">[  ok  ]</span></li></ul>
-<p class="quiet">Checked 2 minutes ago.</p>
+<button class="btn main pill">Back up now</button>
 </section>
-
-<section class="pane" data-state="ready attention">
+<section class="group" data-state="ready attention">
 <h2>Needs you</h2>
-<ul class="rows">
-<li><div class="grow"><h3>Weekly timesheets</h3><p class="quiet">2 files waiting for review since Friday 16:04</p></div><a class="btn main" href="#">Review</a></li>
-<li><div class="grow"><h3>Update 2027.04 is ready</h3><p class="quiet">The box restarts once. You choose when.</p></div><a class="btn" href="updates.html">See what changes</a></li>
-<li><div class="grow"><h3>A request from Dana</h3><p class="quiet">“Sort the scanned invoices by supplier, every Monday”</p></div><a class="btn" href="#">Read it</a></li>
+<ul class="list">
+<li><div class="row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H6a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-3M9 3h6v3H9zM8.5 14l2.5 2.500 4.500-5"/></svg><span class="text"><b>Weekly timesheets</b><small>2 files to review, since Friday 16:04</small></span><a class="btn" href="#">Review</a></div></li>
+<li><div class="row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.500v8M8.500 12.500l3.500 3.500 3.500-3.500"/></svg><span class="text"><b>Update 2027.04</b><small>The box restarts once, when you choose</small></span><a class="btn" href="updates.html">See changes</a></div></li>
+<li><div class="row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11h-9l-4 4v-4H4z"/></svg><span class="text"><b>Request from Dana</b><small>“Sort the scanned invoices by supplier”</small></span><a class="btn" href="#">Read</a></div></li>
 </ul>
 </section>
-
-<section class="pane">
+<section class="group">
 <h2>Do now</h2>
-<div class="acts"><button class="btn" data-open="run">Run a job</button><button class="btn" data-state="ready quiet">Back up</button><a class="btn" href="updates.html#kept">Go back to 2027.02</a></div>
-</section>
-
-<section class="pane">
-<h2>Next runs</h2>
-<ul class="rows">
-<li><span class="when nums">Today 16:00</span><div class="grow"><h3>Weekly timesheets</h3><p class="quiet">Result waits for review</p></div></li>
-<li><span class="when nums">Tomorrow 07:30</span><div class="grow"><h3>Delivery list</h3><p class="quiet">Trusted: goes straight to the shared folder</p></div></li>
-<li><span class="when nums">Monday 06:00</span><div class="grow"><h3>Invoice totals</h3><p class="quiet">Result waits for review</p></div></li>
+<ul class="list">
+<li><button class="row" data-open="run"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.500v15l12-7.500z"/></svg><span class="text"><b>Run a job</b></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></li>
+<li data-state="ready quiet"><button class="row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14l2.500-9h11l2.500 9v5H4zM4 14h16M16.500 16.500h.01"/></svg><span class="text"><b>Back up</b></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></li>
+<li><a class="row" href="updates.html#kept"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5L4 10l5 5M4 10h10a5 5 0 0 1 0 10h-3"/></svg><span class="text"><b>Go back to 2027.02</b></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a></li>
 </ul>
 </section>
+<section class="group">
+<h2>Next runs</h2>
+<ul class="list">
+<li><div class="row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3.5 2"/></svg><span class="text"><b>Weekly timesheets</b><small>Result waits for review</small></span><span class="quiet">Today 16:00</span></div></li>
+<li><div class="row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3.5 2"/></svg><span class="text"><b>Delivery list</b><small>Goes straight to the shared folder</small></span><span class="quiet">Tomorrow 07:30</span></div></li>
+<li><div class="row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3.5 2"/></svg><span class="text"><b>Invoice totals</b><small>Result waits for review</small></span><span class="quiet">Monday 06:00</span></div></li>
+</ul>
+</section>
+<details class="list" data-state="ready quiet">
+<summary class="row"><span class="text"><b>All 4 checks passed</b><small>2 minutes ago</small></span><svg class="i turn" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></summary>
+<ul>
+<li><div class="row"><svg class="i ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7"/></svg><span class="text"><b>Backup</b><small>Today 02:10, to the USB drive</small></span></div></li>
+<li><div class="row"><svg class="i ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7"/></svg><span class="text"><b>Storage</b><small>182 GB free of 256</small></span></div></li>
+<li><div class="row"><svg class="i ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7"/></svg><span class="text"><b>Shared folder</b><small>Reachable</small></span></div></li>
+<li><div class="row"><svg class="i ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7"/></svg><span class="text"><b>Version</b><small>2027.03</small></span></div></li>
+</ul>
+</details>
+<details class="list" data-state="attention">
+<summary class="row"><span class="text"><b>3 of 4 checks passed</b><small>2 minutes ago</small></span><svg class="i turn" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></summary>
+<ul>
+<li><div class="row"><svg class="i bad" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span class="text"><b>Backup</b><small>Drive not found</small></span></div></li>
+<li><div class="row"><svg class="i ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7"/></svg><span class="text"><b>Storage</b><small>182 GB free of 256</small></span></div></li>
+<li><div class="row"><svg class="i ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7"/></svg><span class="text"><b>Shared folder</b><small>Reachable</small></span></div></li>
+<li><div class="row"><svg class="i ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7"/></svg><span class="text"><b>Version</b><small>2027.03</small></span></div></li>
+</ul>
+</details>
+</div>
 </main>
 </div>
 <dialog id="run" aria-labelledby="run-h">
-<h2 id="run-h">Which job?</h2>
-<form>
-<label class="choice"><input type="radio" name="j" checked><span><b>Weekly timesheets</b>Last run took 40 seconds</span></label>
-<label class="choice"><input type="radio" name="j"><span><b>Delivery list</b>Last run took 12 seconds</span></label>
-<label class="choice"><input type="radio" name="j"><span><b>Invoice totals</b>Last run took 2 minutes</span></label>
-</form>
-<div class="acts"><button class="btn main" data-close>Run it now</button><button class="btn" data-close>Cancel</button></div>
+<h2 id="run-h">Run which job?</h2>
+<ul class="list">
+<li><label class="row"><input type="radio" name="j" checked><span class="text"><b>Weekly timesheets</b><small>Usually takes 40 seconds</small></span></label></li>
+<li><label class="row"><input type="radio" name="j"><span class="text"><b>Delivery list</b><small>Usually takes 12 seconds</small></span></label></li>
+<li><label class="row"><input type="radio" name="j"><span class="text"><b>Invoice totals</b><small>Usually takes 2 minutes</small></span></label></li>
+</ul>
+<div class="answers"><button class="btn" data-close>Cancel</button><button class="btn main" data-close>Run now</button></div>
 </dialog>
 <div class="preview" role="navigation" aria-label="Preview"><a href="index.html" aria-current="true">First screen</a><a href="updates.html">Updates</a><a href="setup.html">Setup</a><span>Show:</span><a href="#ready">Something waiting</a><a href="#quiet">Nothing waiting</a><a href="#attention">Backup failed</a></div>
 <script src="preview.js"></script>
