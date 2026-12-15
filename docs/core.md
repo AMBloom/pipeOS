@@ -23,19 +23,19 @@ research and the file's own description, not on a full read of every file.
 
 | # | Part | What the owner gets | From today |
 |---|---|---|---|
-| 1 | Jobs and schedule | A job is a command or an assistant-built script, run on days and times in local time, with history (#386, #388, #392) | carry the schedule and job rules; rebuild the runner |
+| 1 | Jobs and schedule | A job is a command or an assistant-built script, run on days and times in local time, with history (#386, #388) | carry the schedule and job rules; rebuild the runner |
 | 2 | Review and requests | Results wait for a Reviewer; staff ask for jobs (#389, #390) | new |
 | 3 | Storage share | Inputs read from the office's server, read-only; approved results on the box's own share (#393) | carry |
 | 4 | Users, roles and sign-in | Owner, Reviewer, Viewer; two Owners at most per box; a recovery code (#391) | rebuild |
-| 5 | Secrets vault | Secrets for jobs, kept encrypted; the key is sealed to the machine's TPM (#361) | carry, change how it is sealed |
+| 5 | Secrets vault | Secrets for jobs, kept encrypted; the key is sealed to the machine's TPM (#439) | carry, change how it is sealed |
 | 6 | Usage and spending caps | What the assistant has cost, and a cap that never stops a script job | carry |
 | 7 | Files browser | Look at what is on the box from the dashboard | carry |
 | 8 | Backup | To a USB drive, a folder on the office's server, or a second disk (#243) | carry, re-scoped |
-| 9 | Updates | Ask first; whole versions; two slots; return by itself; go back (#368) | rebuild |
+| 9 | Updates | Ask first; whole versions; two slots; return by itself; go back (#376, #377) | rebuild |
 | 10 | Health check | One verdict, with reasons (#394) | rebuild |
 | 11 | Notices | Every notice in the dashboard, kept and acknowledged; a daily summary (#396) | new |
 | 12 | Setup | The first hour, from a phone or a laptop (#398) | rebuild |
-| 13 | Clustering | Equal boxes, one address, add a box from the dashboard (#425) | carry the primitive; rebuild what sits on it |
+| 13 | Clustering | Equal boxes, one address, add a box from the dashboard (#400) | carry the primitive; rebuild what sits on it |
 | 14 | Owner manual | One screen per routine task, on the box (#422) | new |
 | 15 | What leaves this box | One page listing every service that sends data (#397) | new |
 
@@ -45,7 +45,7 @@ Built in, and off until the owner turns it on:
 |---|---|---|
 | The assistant | Builds and tests a job from a form; called back when a job breaks (#387, #405). No chat. A box with no assistant chosen works fully; only the form is absent. | rebuild around a provider choice |
 | pipe | Messages to the owner, for owners who use pipe | carry the daemon; drop the agent loop |
-| A terminal | Off. An Owner turns it on for a named person, who gets their own unprivileged user; never a root shell (#395) | rebuild |
+| A terminal | Off. An Owner turns it on for a named person, who gets their own unprivileged user; never a root shell (#440) | rebuild |
 
 ## 2. Services
 
@@ -55,7 +55,7 @@ Built in, and off until the owner turns it on:
 | `pipeos-identity` | core, carry | The box's permanent id from its hardware. |
 | `pipeos-firewall` | core, carry | Local network only. |
 | `pipeos-mdns` | core, carry and change | Announces the box's own name; `pipeos.local` by one holder (#428). |
-| `pipeos-vault` | core, carry and change | Sealed to the TPM, not to values read from the hardware (#361). |
+| `pipeos-vault` | core, carry and change | Sealed to the TPM, not to values read from the hardware (#439). |
 | `pipeos-nas` | core, carry | The storage share; runs when the share is on. |
 | `pipeos-workspace` | core, carry | Mounts the data volume. |
 | `watchdog` | core, change | Fed only while the box is healthy, so a hang leads to a restart (#375). |
@@ -89,7 +89,7 @@ Built in, and off until the owner turns it on:
 
 ## 4. Commands
 
-Every command goes through the same rules as the dashboard (#392); none is a
+Every command goes through the same rules as the dashboard (#386); none is a
 second way to do a thing.
 
 - **Core:** `status`, `health` (today `verify`), `schedule`, `usage`, `vault`
@@ -242,8 +242,8 @@ Sam accepted these for now; any of them can be overturned in review.
 
 Sam, by answering questions.
 
-1. **Build order.** Updates first (#368), then the core (#369), then the
-   first hour (#370), then clustering (#425). A single box is complete before
+1. **Build order.** Updates first, then the core, then the
+   first hour, then clustering. A single box is complete before
    clustering is built. Pilots (#159) may go out at that point, before
    clustering, on a release that passes the single-box release test (#381).
 2. **Hardware.** The M920q is the only machine pipeOS is shipped on and
@@ -251,7 +251,7 @@ Sam, by answering questions.
 3. **The assistant is optional in fact** (#405). Script jobs, schedules,
    review and the share all work on a box with no assistant chosen. Setup
    does not ask for one.
-4. **Security in the first release** (#361, #360, #359): secrets encrypted at
+4. **Security in the first release** (#361, #438, #439, #360, #359): secrets encrypted at
    rest, the assistant and jobs not running as root, signed releases, and
    cluster join trust.
 5. **Secrets are sealed to the machine's TPM.**
@@ -267,14 +267,14 @@ Sam, by answering questions.
      or after a TPM is cleared.
    - The firmware TPM (Intel PTT) is used, to be confirmed against what the
      boxes are set to.
-   - Every secret #361 lists as kept in the clear moves into the vault.
+   - Every secret #439 lists as kept in the clear moves into the vault.
    - **There is no second way of sealing.** On a box whose TPM is off or
      missing, setup stops and shows how to turn it on in the firmware
      settings. (This replaces the fallback proposed earlier the same day.)
    - Not verified: that the TPM is on in the four boxes, and that sealing
      works from a stick-started system. Both are on the M920q list in
      `docs/boot-and-update.md`, section 10.
-6. **Add-ons** (#399), which shape what the core must leave room for:
+6. **Add-ons** (#444), which shape what the core must leave room for:
    - An add-on is one signed, read-only bundle on the data volume, with its
      own data folder. No containers, and no system packages.
    - Add-ons are released in lockstep with the core: every core release
@@ -315,7 +315,7 @@ Sam, by answering questions.
       and update or go back.
     - Pages are plain HTML, CSS and JavaScript with no build step and nothing
       fetched from outside the box.
-11. **The add-on mechanism is built in the first release** (#399), with one
+11. **The add-on mechanism is built in the first release** (#444), with one
     bundle, system tools, to prove it. An Owner may switch on any bundle;
     network tools carries a warning.
 12. **The rest of the security audit (#361) is in the first release, as
