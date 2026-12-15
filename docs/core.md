@@ -295,6 +295,10 @@ Sam, by answering questions.
    - Two programs: a small privileged one (installing, slots, the vault,
      users) and a larger unprivileged one (the dashboard and jobs) that asks
      the first to act. This is how "not root" in item 4 is held.
+   - Each job runs as a user of its own, numbered from 10000, in a folder no
+     other job can open. The assistant has its own user as well. The saved
+     state, the vault and the certificate key are in directories closed to
+     all of them (`crates/pipeosd/src/jobs.rs`, `scripts/check-jobs`, #438).
    - The uncommitted script-jobs work for the frozen version is the worked
      example the Rust job rules are written from (#386).
 8. **The toolbox** (section 6). The package rule proposed on 2026-12-10 is
