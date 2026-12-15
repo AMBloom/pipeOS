@@ -1,11 +1,9 @@
 # Three drawn screens (#423)
 
-Nothing here is the product, and nothing here is approved yet. These are the
-first screen, the Updates page and setup, drawn as plain pages so that Sam
-can mark what to change. Third drawing: the first was "a little too
-Microsoft", the second pretended to be a terminal, and this one has the feel
-of a GNOME desktop application. The
-style guide is written from what is approved, and then these are removed.
+The first screen, the Updates page and setup, drawn as plain pages. Sam
+approved them on 2026-12-15, and `docs/style.md` is written from them. They are
+not the product: nothing on them works, and each is removed when the real page
+replaces it.
 
 Open `index.html` in a browser. The black strip at the bottom is not part of
 the design: it moves between the screens, the states of each, and light and

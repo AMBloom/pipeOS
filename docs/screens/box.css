@@ -111,6 +111,6 @@ dialog > * + * { margin-top: .85rem; } dialog h2 { font-size: 1.3rem; }
   .menu { display: inline-flex !important; min-height: 2.75rem; }
   .side { display: none; position: fixed; inset: 3.5rem auto 0 0; width: min(18rem, 85vw); overflow: auto; z-index: 3; box-shadow: 0 0 30px rgb(0 0 6 / .3); padding-top: .5rem; }
   .side.open { display: block; } .side a { min-height: 2.75rem; }
-  .btn { min-height: 2.75rem; }
+  .btn { min-height: 2.75rem; } .bar .btn { min-width: 2.75rem; }
   .answers { flex-direction: column-reverse; } .answers .btn { min-height: 2.9rem; }
 }

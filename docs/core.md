@@ -301,11 +301,11 @@ Sam, by answering questions.
    replaced by two lists. A job may be anything the toolbox runs.
 9. **The terminal.** Off by default. An Owner turns it on for a named
    person, who gets their own unprivileged user in their own folder.
-10. **Look and feel** (#423). Recorded here; no style guide is written yet.
+10. **Look and feel** (#423). The style guide is `docs/style.md`.
     - A new look, not today's: comfortable, easy to trust and very easy to
-      use. The direction is quiet and solid: cool neutrals, firm edges,
-      strong contrast, little decoration. It is later applied to pipe
-      messaging and the website.
+      use, with the feel of a good GNOME desktop application (Sam,
+      2026-12-15, from three drawn screens; it replaces "quiet and solid").
+      It is later applied to pipe messaging and the website.
     - The word is **box**.
     - Voice: terse status. When something goes wrong, the status, then the
       cause, then the one thing to do. "Backup failed 02:10. Drive not
