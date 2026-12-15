@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>front-office: pipeOS first screen</title>
+<meta name="claude:search" content="Drawn screens of the pipeOS box dashboard in the quiet and solid look: a first screen with one verdict, what needs the owner and one-press actions, with linked Updates and setup screens, in light and dark.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="box.css">
+</head>
+<body>
+<div class="frame">
+<div class="side">
+<div class="top"><p class="name">front-office<small>pipeOS 2027.03</small></p><button class="btn menu" aria-expanded="false">Menu</button></div>
+<nav aria-label="Pages"><ul><li><a href="index.html" aria-current="page">Home</a></li><li><a href="#">Jobs</a></li><li><a href="#">Review<span class="count" data-state="ready attention" aria-label="2 waiting">2</span></a></li><li><a href="#">Requests</a></li><li><a href="#">Files</a></li><li><a href="#">Notices</a></li></ul><ul><li><a href="updates.html">Updates</a></li><li><a href="#">System</a></li><li><a href="#">Users</a></li><li><a href="#">Secrets</a></li><li><a href="#">Usage</a></li></ul><ul><li><a href="#">What leaves this box</a></li><li><a href="#">Settings</a></li><li><a href="#">Manual</a></li></ul></nav>
+</div>
+<main>
+<section class="slab" data-state="ready">
+<h1>This box is working.</h1>
+<p>Checked 2 minutes ago. Last backup today at 02:10, to the USB drive.</p>
+</section>
+<section class="slab" data-state="quiet">
+<h1>This box is working.</h1>
+<p>Checked 2 minutes ago. Last backup today at 02:10, to the USB drive. Nothing needs you.</p>
+</section>
+<section class="slab wrong" data-state="attention">
+<h1>Backup failed at 02:10.</h1>
+<p>Drive not found. Plug it in and press Back up now. Everything else is working.</p>
+<button class="btn">Back up now</button>
+</section>
+
+<section data-state="ready attention">
+<h2>Needs you</h2>
+<ul class="rows">
+<li><div class="grow"><h3>Weekly timesheets</h3><p class="quiet">2 files waiting for review since Friday 16:04</p></div><a class="btn main" href="#">Review</a></li>
+<li><div class="grow"><h3>Update 2027.04 is ready</h3><p class="quiet">The box restarts once. You choose when.</p></div><a class="btn" href="updates.html">See what changes</a></li>
+<li><div class="grow"><h3>A request from Dana</h3><p class="quiet">“Sort the scanned invoices by supplier, every Monday”</p></div><a class="btn" href="#">Read it</a></li>
+</ul>
+</section>
+
+<section>
+<h2>Do now</h2>
+<div class="acts"><button class="btn" data-open="run">Run a job</button><button class="btn" data-state="ready quiet">Back up</button><a class="btn" href="updates.html#kept">Go back to 2027.02</a></div>
+</section>
+
+<section>
+<h2>Next runs</h2>
+<ul class="rows">
+<li><span class="when nums">Today 16:00</span><div class="grow"><h3>Weekly timesheets</h3><p class="quiet">Result waits for review</p></div></li>
+<li><span class="when nums">Tomorrow 07:30</span><div class="grow"><h3>Delivery list</h3><p class="quiet">Trusted: goes straight to the shared folder</p></div></li>
+<li><span class="when nums">Monday 06:00</span><div class="grow"><h3>Invoice totals</h3><p class="quiet">Result waits for review</p></div></li>
+</ul>
+</section>
+</main>
+</div>
+<dialog id="run" aria-labelledby="run-h">
+<h2 id="run-h">Which job?</h2>
+<form>
+<label class="choice"><input type="radio" name="j" checked><span><b>Weekly timesheets</b>Last run took 40 seconds</span></label>
+<label class="choice"><input type="radio" name="j"><span><b>Delivery list</b>Last run took 12 seconds</span></label>
+<label class="choice"><input type="radio" name="j"><span><b>Invoice totals</b>Last run took 2 minutes</span></label>
+</form>
+<div class="acts"><button class="btn main" data-close>Run it now</button><button class="btn" data-close>Cancel</button></div>
+</dialog>
+<div class="preview" role="navigation" aria-label="Preview"><a href="index.html" aria-current="true">First screen</a><a href="updates.html">Updates</a><a href="setup.html">Setup</a><span>Show:</span><a href="#ready">Something waiting</a><a href="#quiet">Nothing waiting</a><a href="#attention">Backup failed</a></div>
+<script src="preview.js"></script>
+</body>
+</html>
