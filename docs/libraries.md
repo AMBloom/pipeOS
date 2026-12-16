@@ -11,7 +11,7 @@ request, and the reason is what gets reviewed.
 
 | Library | Used by | Runs on the box | Why it is allowed |
 |---|---|---|---|
-| `libc` | `pipeosd` | yes | To ask the kernel which user opened a connection to the door. The standard library's own call for this is not yet stable. One `unsafe` block, in `crates/pipeosd/src/caller.rs`. |
+| `libc` | `pipeosd`, `pipeos` | yes | To ask the kernel which user opened a connection to the door. The standard library's own call for this is not yet stable. One `unsafe` block, in `crates/pipeosd/src/caller.rs`. And to choose the network card an answer about the box's name goes out on, which the standard library cannot do: one more, in `crates/pipeos/src/announce.rs`. |
 | `serde` | `door` | yes | Turns the door's requests and answers into text and back, refusing any field or request that is not on the list. The most widely used library for this in Rust. |
 | `serde_core` | `serde` | yes | Part of `serde`, split out by its authors. |
 | `serde_derive` | `serde` | no, build only | Writes the conversion code for `serde` at build time. |

@@ -1,0 +1,30 @@
+#!/sbin/openrc-run
+# Answers for this box's name on the local network, so that a phone or a
+# laptop finds it at NAME.local (#528; crates/pipeos/src/announce.rs). A box
+# with no name yet answers to pipeos.local.
+
+description="Answers for this box's name on the local network"
+
+# not command_user: the console is opened after the change of user then, and
+# that user may not, so the program would end before it began. This way root
+# opens it first
+command=/bin/su
+command_args="-s /bin/sh pipeos -c 'exec /usr/bin/pipeos announce'"
+no_new_privs=yes
+supervisor=supervise-daemon
+respawn_delay=5
+respawn_max=0
+error_log=/dev/console
+
+depend() {
+	need pipeos-net
+	after pipeosd
+}
+
+start_pre() {
+	nft add element inet pipeos udp_open '{ 5353 }'
+}
+
+stop_post() {
+	nft delete element inet pipeos udp_open '{ 5353 }'
+}

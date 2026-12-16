@@ -8,8 +8,9 @@ use std::os::unix::net::UnixStream;
 /// `stream`, as recorded by the kernel when it connected. The caller cannot
 /// choose or change them.
 ///
-/// This is the only `unsafe` in the workspace. The standard library's own
-/// call for this is not yet stable.
+/// This and the choice of a network card (`announce.rs` in `pipeos`) are the
+/// only `unsafe` in the workspace. The standard library's own call for this
+/// is not yet stable.
 #[allow(unsafe_code)]
 pub fn who(stream: &UnixStream) -> io::Result<(u32, u32)> {
     let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };

@@ -25,8 +25,9 @@ start() {
 		[ -e "$port/device" ] && [ ! -e "$port/wireless" ] && [ ! -e "$port/phy80211" ] || continue
 		port=${port##*/}
 		ip link set "$port" up
+		# (-V "": without it the router is told the program and its version)
 		start-stop-daemon --start --background --make-pidfile --pidfile "/run/udhcpc.$port.pid" \
-			--exec /sbin/udhcpc -- -f -S -i "$port" -t 3 -T 3 -A 10
+			--exec /sbin/udhcpc -- -f -S -V "" -i "$port" -t 3 -T 3 -A 10
 	done
 	eend 0
 }

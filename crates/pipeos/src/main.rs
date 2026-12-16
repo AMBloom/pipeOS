@@ -3,6 +3,8 @@
 //! It has no privilege of its own. What needs root it asks of `pipeosd`,
 //! through the door.
 
+mod announce;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -28,6 +30,8 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
   name NEW    give this box a name
   set-job NAME FILE
               give the job NAME the script in FILE
+  announce    answer for this box's name on the local network, until it
+              is stopped; the box runs this by itself
   write-out   write what is kept in memory (logs, usage, the history of
               jobs) to the stick now, and not within the hour
   run-job NAME
@@ -227,6 +231,13 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("announce") => match announce::serve(&socket) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("pipeos: the name cannot be answered for: {e}");
+                ExitCode::FAILURE
+            }
+        },
         Some("write-out") => match door::ask_within(&socket, &Request::WriteOut {}, door::HEALTH_LIMIT) {
             Ok(Response::WrittenOut {}) => {
                 println!("written to the stick");
