@@ -150,6 +150,9 @@ row "the working set may use 128 MB of memory and the system's memory layer 512 
 # plugged in. Another machine is a network of its own inside this one, joined
 # to it by a cable of the kernel's (veth), with an address the internet does
 # not route and one that it does. Two ports are listened on and one is open.
+# The other machine also asks for the box's name as a phone does (multicast
+# DNS), before and after the box is given one, and writes down everything the
+# box says meanwhile.
 # The last question is asked with the rules gone: it shows that only they
 # kept the outside out
 # shellcheck disable=SC2016  # the command is for the shell in the machine
@@ -173,6 +176,82 @@ vm --net --cable-at '^cable: out' --run 'address() { ip -4 addr show dev eth0 | 
         try "inside, open" 192.168.77.1 4430
         try "inside, closed" 192.168.77.1 4431
         try "outside, open" 203.0.113.1 4430
+        cat > /run/ask.py <<\END
+import os, socket, struct, sys
+def names(data, at):
+    parts, after = [], None
+    while data[at]:
+        if data[at] >= 192:
+            after = after or at + 2
+            at = (data[at] & 63) << 8 | data[at + 1]
+        else:
+            parts.append(data[at + 1:at + 1 + data[at]].decode())
+            at += 1 + data[at]
+    return ".".join(parts), after or at + 1
+def records(data):
+    questions, *counts = struct.unpack("!4H", data[4:12])
+    at = 12
+    for _ in range(questions):
+        at = names(data, at)[1] + 4
+    for _ in range(sum(counts)):
+        name, at = names(data, at)
+        kind, _, _, size = struct.unpack("!HHIH", data[at:at + 10])
+        at += 10 + size
+        yield name, kind, data[at - size:at]
+    if at != len(data):
+        yield "more", 0, data[at:]
+if sys.argv[1] == "listen":
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x800))
+    s.settimeout(0.5)
+    heard = set()
+    print("listening", flush=True)
+    while not os.path.exists("/run/heard-enough"):
+        try:
+            data, where = s.recvfrom(9000)
+        except TimeoutError:
+            continue
+        if where[2] == 4 or data[9] == 2: # sent by us, or joining a group
+            continue
+        head = (data[0] & 15) * 4
+        if data[9] != 17 or struct.unpack("!H", data[head:head + 2])[0] != 5353:
+            heard.add("something else")
+            continue
+        for name, kind, value in records(data[head + 8:]):
+            heard.add(f"{name} {kind} {value.hex()}")
+    for line in sorted(heard):
+        print("heard:", line)
+else:
+    name, mine, port = sys.argv[2], sys.argv[3], int(sys.argv[4])
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("", port))
+    card = socket.inet_aton(mine)
+    s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, card)
+    s.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, socket.inet_aton("224.0.0.251") + card)
+    s.settimeout(3)
+    question = b"".join(bytes([len(x)]) + x.encode() for x in name.split("."))
+    s.sendto(struct.pack("!6H", 0, 0, 1, 0, 0, 0) + question + struct.pack("!BHH", 0, 1, 1), ("224.0.0.251", 5353))
+    found = ""
+    try:
+        while not found:
+            for said, kind, value in records(s.recv(9000)):
+                if (said, kind) == (name, 1):
+                    found = socket.inet_ntoa(value)
+    except TimeoutError:
+        pass
+    print(f"{name} from {mine} port {port}: {found}")
+END
+        ask() { theirs python3 -I /run/ask.py ask "$@"; }
+        sleep 5 # the box looks at its addresses every few seconds
+        theirs python3 -I /run/ask.py listen > /run/heard & listener=$!
+        until grep -q listening /run/heard; do sleep 1; done
+        ask pipeos.local 192.168.77.2 5353
+        su -s /bin/sh pipeos -c "pipeos name front-office"
+        sleep 5
+        ask front-office.local 192.168.77.2 5353
+        ask front-office.local 192.168.77.2 0
+        ask pipeos.local 192.168.77.2 5353
+        ask front-office.local 203.0.113.2 5353
+        touch /run/heard-enough; wait "$listener"; cat /run/heard
         nft delete table inet pipeos
         try "outside, no rules" 203.0.113.1 4430' "$img" "$t/net.log" >/dev/null || true
 tr -d '\r' < "$t/net.log" > "$t/net"
@@ -185,6 +264,18 @@ grep -q '^inside, open: answered$' "$t/net" && grep -q '^inside, closed: $' "$t/
     && grep -q '^outside, no rules: answered$' "$t/net" && grep -q '^ipv6: 0$' "$t/net" && r=ok || r=no
 [ "$r" = ok ] || grep -E '^(inside|outside|ipv6)' "$t/net" || show "$t/net"
 row "another machine on the local network reaches an open port and no other, and one from outside reaches nothing" "$r"
+grep -q '^pipeos.local from 192.168.77.2 port 5353: 192.168.77.1$' "$t/net" \
+    && grep -q '^front-office.local from 192.168.77.2 port 5353: 192.168.77.1$' "$t/net" \
+    && grep -q '^front-office.local from 192.168.77.2 port 0: 192.168.77.1$' "$t/net" \
+    && grep -q '^pipeos.local from 192.168.77.2 port 5353: $' "$t/net" \
+    && grep -q '^front-office.local from 203.0.113.2 port 5353: $' "$t/net" && r=ok || r=no
+[ "$r" = ok ] || grep '\.local from' "$t/net" || show "$t/net"
+row "the box answers to NAME.local on the local network, and to a new name without a restart" "$r"
+# 1 is an address, and 47 says that the name has an address and nothing else
+grep -q '^heard: front-office.local 1 c0a84d01$' "$t/net" \
+    && ! grep '^heard: ' "$t/net" | grep -Evq '^heard: (pipeos|front-office)\.local (1 (c0a84d01|cb007101)|47 [0-9a-f]*000140)$' && r=ok || r=no
+[ "$r" = ok ] || grep '^heard: ' "$t/net" || show "$t/net"
+row "what it says to the network is its name and its address, and nothing else" "$r"
 
 unsq -q -n -d "$t/s" "$img" boot/initramfs-pipeos bin/busybox lib/ld-musl-x86_64.so.1 >/dev/null 2>&1 || true
 "$t/s/lib/ld-musl-x86_64.so.1" "$t/s/bin/busybox" cpio -t < "$t/s/boot/initramfs-pipeos" > "$t/startup.list" 2>/dev/null || true
