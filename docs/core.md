@@ -54,6 +54,7 @@ Built in, and off until the owner turns it on:
 | `pipeos-web` | core, rebuild | The dashboard and its API. |
 | `pipeos-identity` | core, carry | The box's permanent id from its hardware. |
 | `pipeos-firewall`, `pipeos-net` | core, carry | Every wired port asks for an address by itself. Only the local network gets in, only to services that are on, and IPv4 only. If the rules cannot be loaded the box stays off the network (#528). |
+| `pipeos-look` | core, new | Once a day, fetches the signed version list from GitHub. Installs nothing (#456). |
 | `pipeos-clock` | core, new | Sets the clock from a public time server and keeps it right. `pipeosd` sets it when the Owner asks, and says when it cannot be right (#525). |
 | `pipeos-name` | core, new | Answers for `NAME.local` on the local network, or `pipeos.local` before the box has a name. It says the name and the address and nothing else (#528). |
 | `pipeos-mdns` | core, carry and change | Announces the box's own name; `pipeos.local` by one holder (#428). |

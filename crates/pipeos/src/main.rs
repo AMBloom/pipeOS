@@ -4,6 +4,7 @@
 //! through the door.
 
 mod announce;
+mod look;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -35,6 +36,11 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
   updates LIST
               take the version list in the file LIST, which must have its
               signature file, LIST.sig, beside it
+  look [LIST] fetch the version list, or the one at the address LIST, and
+              say whether there is a newer version
+  look --daily
+              do that once a day until it is stopped; the box runs this
+              by itself
   clock       what the clock says, when it was last set, and whether it
               can be right
   set-clock SECONDS
@@ -82,11 +88,12 @@ fn main() -> ExitCode {
                 println!("{USAGE}");
                 return ExitCode::SUCCESS;
             }
+            "--daily" if command.as_deref() == Some("look") => yes = true,
             "--yes" if command.as_deref() == Some("go-back") => yes = true,
             _ if command.is_none() => command = Some(arg),
             _ if matches!(
                 command.as_deref(),
-                Some("name" | "update" | "set-job" | "run-job" | "set-clock" | "updates")
+                Some("name" | "update" | "set-job" | "run-job" | "set-clock" | "updates" | "look")
             ) && new_name.is_none() =>
             {
                 new_name = Some(arg);
@@ -242,6 +249,14 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("look") if yes => look::daily(&socket, new_name.as_deref()),
+        Some("look") => match look::once(&socket, new_name.as_deref()) {
+            Ok(()) => updates(&socket, None),
+            Err(why) => {
+                eprintln!("pipeos: {why}");
+                ExitCode::FAILURE
+            }
+        },
         Some("updates") => updates(&socket, new_name),
         Some("clock") => match door::ask(&socket, &Request::Clock {}) {
             Ok(answer) => show_clock(answer),

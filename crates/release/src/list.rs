@@ -16,12 +16,16 @@
 
 use std::fmt;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::Version;
 
 /// The format number this code reads.
 const FORMAT: u32 = 1;
+
+/// How many days a list is good for (Sam, 2026-12-11). It is signed again
+/// each month, so two months may be missed.
+const GOOD_FOR: u64 = 90;
 
 /// A day, as the list writes it: `2027-03-02`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -150,7 +154,7 @@ impl fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 struct Written {
     format: u32,
@@ -160,7 +164,7 @@ struct Written {
     versions: Vec<WrittenEntry>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WrittenEntry {
     version: String,
@@ -212,6 +216,77 @@ impl VersionList {
             stale_after,
             versions,
         })
+    }
+
+    /// The list that follows `previous`, signed now, `seconds` after the
+    /// start of 1970: the same versions, the next number, and good for
+    /// [`GOOD_FOR`] days. With no `previous` it is the first.
+    #[must_use]
+    pub fn following(previous: Option<&Self>, seconds: u64) -> Self {
+        VersionList {
+            number: previous.map_or(1, |list| list.number + 1),
+            signed: Day::from_clock(seconds),
+            stale_after: Day::from_clock(seconds + GOOD_FOR * 86400),
+            versions: previous.map_or_else(Vec::new, |list| list.versions.clone()),
+        }
+    }
+
+    /// Puts a release on the list, in its place.
+    ///
+    /// # Errors
+    ///
+    /// When that version is there already: a release does not change.
+    pub fn add(&mut self, entry: Entry) -> Result<(), String> {
+        match self
+            .versions
+            .binary_search_by(|there| there.version.cmp(&entry.version))
+        {
+            Ok(_) => Err(format!("{} is on the list already", entry.version)),
+            Err(place) => {
+                self.versions.insert(place, entry);
+                Ok(())
+            }
+        }
+    }
+
+    /// Takes a release off the list.
+    ///
+    /// # Errors
+    ///
+    /// When it is not on it.
+    pub fn withdraw(&mut self, version: Version) -> Result<(), String> {
+        let before = self.versions.len();
+        self.versions.retain(|entry| entry.version != version);
+        if self.versions.len() == before {
+            return Err(format!("{version} is not on the list"));
+        }
+        Ok(())
+    }
+
+    /// The list as [`VersionList::parse`] reads it.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written as JSON, which nothing in it can cause.
+    pub fn write(&self) -> Result<String, String> {
+        let written = Written {
+            format: FORMAT,
+            number: self.number,
+            signed: self.signed.to_string(),
+            stale_after: self.stale_after.to_string(),
+            versions: self
+                .versions
+                .iter()
+                .map(|entry| WrittenEntry {
+                    version: entry.version.to_string(),
+                    size: entry.size,
+                    sha512: entry.sha512.clone(),
+                })
+                .collect(),
+        };
+        serde_json::to_string(&written)
+            .map(|line| line + "\n")
+            .map_err(|e| e.to_string())
     }
 
     /// Whether a box that has accepted lists up to number `accepted` may
