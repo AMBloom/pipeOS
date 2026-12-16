@@ -124,7 +124,8 @@ chmod 0644 "$root/boot/initramfs-pipeos"
 # the first partition of a stick, whole, for the installer (#426;
 # crates/pipeosd/src/installer.rs): GRUB, its menu without a serial port,
 # and its settings with slot a as the good one
-mkdir -p "$root/usr/share/pipeos"
+# (its mode is set, not left to this machine's umask, as the top one is above)
+install -d -m 0755 -o 0 -g 0 "$root/usr/share/pipeos"
 sed '/^@SERIAL@$/d; s/ @CONSOLE@//' "$source/image/grub/grub.cfg" > "$work/grub.cfg"
 locked() { tool=$1; shift; "$work/tools/lib/ld-musl-x86_64.so.1" --library-path "$work/tools/lib:$work/tools/usr/lib" "$work/tools/$tool" "$@"; }
 locked usr/bin/grub-editenv "$work/grubenv" create
