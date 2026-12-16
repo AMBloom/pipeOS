@@ -32,6 +32,12 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
   name NEW    give this box a name
   set-job NAME FILE
               give the job NAME the script in FILE
+  sticks      the USB sticks a new pipeOS stick could be made on
+  make-stick STICK
+              say what would be erased to make STICK, one of those, a
+              pipeOS stick with the version that is running
+  make-stick STICK --yes
+              make it: everything on it is erased
   updates     is there a newer version this box may be offered
   updates LIST
               take the version list in the file LIST, which must have its
@@ -89,11 +95,11 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             "--daily" if command.as_deref() == Some("look") => yes = true,
-            "--yes" if command.as_deref() == Some("go-back") => yes = true,
+            "--yes" if matches!(command.as_deref(), Some("go-back" | "make-stick")) => yes = true,
             _ if command.is_none() => command = Some(arg),
             _ if matches!(
                 command.as_deref(),
-                Some("name" | "update" | "set-job" | "run-job" | "set-clock" | "updates" | "look")
+                Some("name" | "update" | "set-job" | "run-job" | "set-clock" | "updates" | "look" | "make-stick")
             ) && new_name.is_none() =>
             {
                 new_name = Some(arg);
@@ -249,6 +255,27 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("sticks") => sticks(&socket, None),
+        Some("make-stick") if !yes => match new_name {
+            Some(stick) => sticks(&socket, Some(&stick)),
+            None => usage("make-stick needs the stick, as `pipeos sticks` names it"),
+        },
+        Some("make-stick") => {
+            let Some(stick) = new_name else {
+                return usage("make-stick needs the stick, as `pipeos sticks` names it");
+            };
+            match door::ask_within(&socket, &Request::MakeStick { stick }, door::UPDATE_LIMIT) {
+                Ok(Response::StickMade {}) => {
+                    println!("the stick is ready, and was read back and checked");
+                    ExitCode::SUCCESS
+                }
+                Ok(other) => unexpected(other),
+                Err(e) => {
+                    eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some("look") if yes => look::daily(&socket, new_name.as_deref()),
         Some("look") => match look::once(&socket, new_name.as_deref()) {
             Ok(()) => updates(&socket, None),
@@ -344,6 +371,44 @@ fn main() -> ExitCode {
         Some(other) => usage(&format!("unknown command '{other}'")),
         None => usage("no command given"),
     }
+}
+
+/// Lists the sticks that could be written, or says what making `one` of
+/// them would erase.
+fn sticks(socket: &Path, one: Option<&str>) -> ExitCode {
+    let found = match door::ask(socket, &Request::Sticks {}) {
+        Ok(Response::Sticks { sticks }) => sticks,
+        Ok(other) => return unexpected(other),
+        Err(e) => {
+            eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let holds = |stick: &door::BlankStick| if stick.empty { "empty" } else { "has something on it" };
+    let Some(one) = one else {
+        if found.is_empty() {
+            println!("no stick that could be written: it must be a USB stick of 8 GB or more");
+        }
+        for stick in found {
+            let size = stick.size / 1_000_000_000;
+            println!("{}  {}, {size} GB, {}", stick.id, stick.what, holds(&stick));
+        }
+        return ExitCode::SUCCESS;
+    };
+    let Some(stick) = found.iter().find(|stick| stick.id == one) else {
+        eprintln!("pipeos: {one} is not a stick that could be written; see pipeos sticks");
+        return ExitCode::FAILURE;
+    };
+    println!(
+        "{}  {}, {} GB, {}",
+        one,
+        stick.what,
+        stick.size / 1_000_000_000,
+        holds(stick)
+    );
+    println!("everything on it would be erased");
+    println!("to make it: pipeos make-stick {one} --yes");
+    ExitCode::SUCCESS
 }
 
 /// Says whether there is a newer version, after giving `pipeosd` the version

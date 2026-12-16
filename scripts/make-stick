@@ -57,11 +57,6 @@ mkdir "$t/tools"
 for p in "$packages"/*.apk; do tar -xzf "$p" -C "$t/tools" 2>/dev/null; done
 locked() { tool=$1; shift; "$t/tools/lib/ld-musl-x86_64.so.1" --library-path "$t/tools/lib:$t/tools/usr/lib" "$t/tools/$tool" "$@"; }
 
-# GRUB as one file, holding every part it needs to read the stick, a slot
-# and its settings; its menu is image/grub/grub.cfg
-locked usr/bin/grub-mkimage -O x86_64-efi -d "$t/tools/usr/lib/grub/x86_64-efi" -p /EFI/pipeos -o "$t/BOOTX64.EFI" \
-    part_gpt fat squash4 xzio normal configfile linux loadenv probe regexp test echo sleep reboot serial terminal efi_gop \
-    || no "GRUB was not made"
 if [ "$serial" = yes ]; then
     sed 's/^@SERIAL@$/serial --unit=0 --speed=115200\nterminal_output console serial/; s/@CONSOLE@/console=ttyS0,115200/' \
         "$here/image/grub/grub.cfg" > "$t/grub.cfg"
@@ -72,15 +67,9 @@ locked usr/bin/grub-editenv "$t/grubenv" create
 locked usr/bin/grub-editenv "$t/grubenv" set "good=$slot"
 [ -z "$try" ] || locked usr/bin/grub-editenv "$t/grubenv" set "try=$try"
 # noise of the same length: the file is 1024 bytes and GRUB never grows it
-[ "$garbage" = no ] || head -c 512 "$t/BOOTX64.EFI" | od -An -v -tx1 | tr -d ' \n' > "$t/grubenv"
+[ "$garbage" = no ] || head -c 512 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > "$t/grubenv"
 
-# partition 1: FAT32, with GRUB where the firmware looks for it
-truncate -s "${boot_mb}M" "$t/boot"
-locked sbin/mkfs.vfat -F 32 -s 1 -n PIPEOS-BOOT --invariant "$t/boot" >/dev/null || no "the boot partition was not made"
-export MTOOLS_SKIP_CHECK=1
-locked usr/bin/mmd -i "$t/boot" ::/EFI ::/EFI/BOOT ::/EFI/pipeos
-locked usr/bin/mcopy -i "$t/boot" "$t/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
-locked usr/bin/mcopy -i "$t/boot" "$t/grub.cfg" "$t/grubenv" ::/EFI/pipeos/
+"$here/scripts/make-boot-partition" "$t/tools" "$t/grub.cfg" "$t/grubenv" "$t/boot" || no "the boot partition was not made"
 
 rm -f "$stick"
 truncate -s "$(( boot_mb + slot_mb + slot_mb + data + 2 ))M" "$stick"
@@ -96,5 +85,7 @@ truncate -s "${data}M" "$t/data"
 locked sbin/mke2fs -q -t ext4 -L PIPEOS-DATA -E root_owner=0:0 "$t/data" >/dev/null || no "the data partition was not made"
 dd if="$t/data" of="$stick" bs=512 seek="$(start 4)" conv=notrunc,sparse status=none
 dd if="$image" of="$stick" bs=512 seek="$(start "$number")" conv=notrunc,sparse status=none
+# its signature file straight after it, as a box writes a slot, if it has one
+[ ! -s "$image.sig" ] || dd if="$image.sig" of="$stick" bs=512 seek="$(($(start "$number") + $(stat -c %s "$image") / 512))" conv=notrunc status=none
 [ -z "$other" ] || dd if="$other" of="$stick" bs=512 seek="$(start "$other_number")" conv=notrunc,sparse status=none
 locked sbin/sfdisk --part-uuid "$stick" 1 | tr 'A-F' 'a-f'

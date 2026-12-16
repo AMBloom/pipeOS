@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: Cargo.toml Cargo.lock vendor/ rust-toolchain.toml .cargo/ image/ scripts/build-trial scripts/build-release scripts/assemble-image scripts/fetch-packages scripts/c-compiler scripts/as-root .gitignore LICENSE NOTICE scripts/try-in-vm scripts/make-stick scripts/make-broken-image
+# inputs: Cargo.toml Cargo.lock vendor/ rust-toolchain.toml .cargo/ image/ scripts/build-trial scripts/build-release scripts/assemble-image scripts/make-boot-partition scripts/fetch-packages scripts/c-compiler scripts/as-root .gitignore LICENSE NOTICE scripts/try-in-vm scripts/make-stick scripts/make-broken-image
 # (Not crates/: starting machines is the slowest thing here, so a change to
 # the programs alone starts none until it is merged, when every check runs.
 # A change to how pipeosd updates, goes back or meets its slots is tried
@@ -380,6 +380,27 @@ if id=$(stick "$img" "$t/stick") && update "$t/stick" "$next" "$t/u-write.log" \
     && boot "$t/stick" "$t/u-after.log" --until 'pipeosd: slots: running slot b; Ordinary' \
     && [ "$(grep -ac '^pipeos-startup: disk ' "$t/u-after.log")" = 1 ]; then r=ok; else r=no; show "$t/u-write.log" "$t/u-try.log" "$t/u-after.log"; fi
 row "a box updated from a file restarts into the new version, which passes its health check and is the one it starts from after" "$r"
+
+# the same stick, whose slot b was written by an update and so has its
+# signature after it, makes another (#426): onto a blank one that is
+# attached, named and confirmed. Then the new one is started alone, as a box
+# starts it. (Its menu is given the serial port's two lines first: a real
+# stick has none, and nothing it says could be read here.)
+rm -f "$t/blank" "$t/blank.firmware"; truncate -s 8G "$t/blank"
+# shellcheck disable=SC2016  # the command is for the shell in the machine
+if vm --on "$t/stick" --slot b --decoy "$t/blank" --run 'ask() { su -s /bin/sh pipeos -c "pipeos $*"; }
+ask sticks; it=$(ask sticks | sed "s/ .*//"); ask make-stick "$it"; ask make-stick "$it" --yes
+echo "own: $(ask make-stick "sdb-$(cat /sys/block/sdb/diskseq)" --yes 2>&1)"; ask sticks' "$next" "$t/i-make.log" >/dev/null \
+    && [ "$(tr -d '\r' < "$t/i-make.log" | grep -c '^sda-[0-9]*  .* 8 GB, empty$')" = 2 ] \
+    && grep -aq '^the stick is ready' "$t/i-make.log" && grep -aq '^own: pipeos: refused: sdb-[0-9]* is not a stick that can be written' "$t/i-make.log" \
+    && grep -aq '^sda-[0-9]* .* has something on it' "$t/i-make.log" \
+    && sed 's/^@SERIAL@$/serial --unit=0 --speed=115200\nterminal_output console serial/; s/@CONSOLE@/console=ttyS0,115200/' image/grub/grub.cfg > "$t/serial.cfg" \
+    && MTOOLS_SKIP_CHECK=1 locked usr/bin/mcopy -o -i "$t/blank@@1M" "$t/serial.cfg" ::/EFI/pipeos/grub.cfg \
+    && boot "$t/blank" "$t/i-boot.log" --until 'pipeosd: listening' \
+    && by_grub "$t/i-boot.log" "$(locked sbin/sfdisk --part-uuid "$t/blank" 1 | tr 'A-F' 'a-f')" a 2027.04 \
+    && vm --on "$t/blank" --run 'su -s /bin/sh pipeos -c "pipeos health"; df -k /data | tail -n 1' "$next" "$t/i-after.log" >/dev/null \
+    && grep -aq '^pass' "$t/i-after.log"; then r=ok; else r=no; show "$t/i-make.log" "$t/i-boot.log" "$t/i-after.log"; fi
+row "a running box makes a stick, named and confirmed and not its own, that starts by itself on the same version and is healthy" "$r"
 
 # the same stick, now on 2027.04 in slot b (#379, #377): a setting is
 # changed, the owner goes back, and the older version has the change

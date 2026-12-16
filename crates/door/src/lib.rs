@@ -88,6 +88,16 @@ pub enum Request {
     /// Write the working set, which is kept in memory, to the stick now.
     /// It is asked for when the box stops; otherwise it happens hourly.
     WriteOut {},
+    /// The USB sticks a new stick could be made on: never an internal
+    /// drive, nor the stick the box started from.
+    Sticks {},
+    /// Make a stick with the version that is running: everything on it is
+    /// erased.
+    MakeStick {
+        /// Which, as [`Request::Sticks`] named it. A stick plugged in since
+        /// has another name.
+        stick: String,
+    },
     /// Take a version list: which versions this box may be offered. It is
     /// refused unless both release keys signed it and it is no older than
     /// the one the box has.
@@ -114,6 +124,20 @@ pub enum Request {
         /// The job.
         job: String,
     },
+}
+
+/// A stick that a new one could be made on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlankStick {
+    /// What to call it when asking for it to be written.
+    pub id: String,
+    /// What it says it is: its maker and model.
+    pub what: String,
+    /// Its size, in bytes.
+    pub size: u64,
+    /// It has no partitions. One that is not empty may hold something.
+    pub empty: bool,
 }
 
 /// What `pipeosd` says back.
@@ -146,6 +170,14 @@ pub enum Response {
         /// The box's name.
         name: Option<String>,
     },
+    /// The answer to [`Request::Sticks`].
+    Sticks {
+        /// What there is, perhaps nothing.
+        sticks: Vec<BlankStick>,
+    },
+    /// The answer to [`Request::MakeStick`]: it is finished, and was read
+    /// back and checked.
+    StickMade {},
     /// The answer to [`Request::AcceptList`] and [`Request::Offer`].
     Offer {
         /// The version that is running.
@@ -377,6 +409,8 @@ mod tests {
             Request::WriteOut {},
             Request::Clock {},
             Request::Offer {},
+            Request::Sticks {},
+            Request::MakeStick { stick: "sdb-9".into() },
             Request::AcceptList {
                 list: "{}".into(),
                 signature: "{}".into(),

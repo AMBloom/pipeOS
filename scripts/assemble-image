@@ -121,6 +121,18 @@ awk 'NR == FNR { here[$1]; next } $1 in here' "$work/drivers.keys" "$modules/mod
 "$out/pipeos-cpio" "$startup" "$epoch" "$root/boot/initramfs-pipeos" || no "the start-up image was not written"
 chmod 0644 "$root/boot/initramfs-pipeos"
 
+# the first partition of a stick, whole, for the installer (#426;
+# crates/pipeosd/src/installer.rs): GRUB, its menu without a serial port,
+# and its settings with slot a as the good one
+mkdir -p "$root/usr/share/pipeos"
+sed '/^@SERIAL@$/d; s/ @CONSOLE@//' "$source/image/grub/grub.cfg" > "$work/grub.cfg"
+locked() { tool=$1; shift; "$work/tools/lib/ld-musl-x86_64.so.1" --library-path "$work/tools/lib:$work/tools/usr/lib" "$work/tools/$tool" "$@"; }
+locked usr/bin/grub-editenv "$work/grubenv" create
+locked usr/bin/grub-editenv "$work/grubenv" set good=a
+SOURCE_DATE_EPOCH=$epoch TZ=UTC "$(dirname "$0")/make-boot-partition" "$work/tools" "$work/grub.cfg" "$work/grubenv" \
+    "$root/usr/share/pipeos/boot-partition" || no "the first partition was not made"
+chmod 0644 "$root/usr/share/pipeos/boot-partition"
+
 # packed by the locked mksquashfs, run through its own loader and libraries,
 # so that the build machine's copy is never used. xz, because GRUB reads it.
 tools=$work/tools

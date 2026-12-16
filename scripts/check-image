@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: Cargo.toml Cargo.lock vendor/ rust-toolchain.toml .cargo/ image/ scripts/build-trial scripts/build-release scripts/assemble-image scripts/fetch-packages scripts/c-compiler scripts/as-root .gitignore LICENSE NOTICE
+# inputs: Cargo.toml Cargo.lock vendor/ rust-toolchain.toml .cargo/ image/ scripts/build-trial scripts/build-release scripts/assemble-image scripts/make-boot-partition scripts/fetch-packages scripts/c-compiler scripts/as-root .gitignore LICENSE NOTICE
 # (Not crates/: a change to the programs alone is not run through this
 # check until it is merged, when every check runs. scripts/ci.sh.)
 #
@@ -73,7 +73,7 @@ row "the image names no package repository: nothing in it can upgrade its packag
 # every file is a locked package's, or ours, or on the short list of files
 # package scripts write; links need no owner
 awk '/^F:/{d=substr($0,3)} /^R:/{print (d==""?"":d"/") substr($0,3)}' "$t/x/lib/apk/db/installed" | sort -u > "$t/owned"
-printf '%s\n' usr/bin/pipeos usr/sbin/pipeosd etc/pipeos-release boot/initramfs-pipeos \
+printf '%s\n' usr/bin/pipeos usr/sbin/pipeosd etc/pipeos-release boot/initramfs-pipeos usr/share/pipeos/boot-partition \
     etc/pipeos/release-keys/ed25519 etc/pipeos/release-keys/ml-dsa-87 > "$t/ours"
 ( cd image/system && find . -type f | sed 's|^\./||' ) >> "$t/ours"
 strays() { # strays GENERATED-LIST: files nobody accounts for

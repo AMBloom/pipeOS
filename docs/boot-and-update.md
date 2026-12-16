@@ -373,6 +373,18 @@ What it does, however it was started:
 4. Reads slot A back and checks it again.
 5. Sets `good` to `a` and leaves `try` empty.
 
+Built for a running box (`crates/pipeosd/src/installer.rs`; `pipeos sticks`
+and `pipeos make-stick`). Three things about how:
+
+- A stick is named by what the kernel calls it and a number that is new each
+  time one is plugged in (`sda-17`), so a stick put in another's place is not
+  the one that was confirmed. Only USB sticks of 8 GB or more are listed.
+- Every image carries the first partition ready made, so the box needs no
+  tool for GRUB or FAT. The image itself is copied from the running slot,
+  after both its signatures have been checked.
+- The partition table is written last. A stick cut off half way has none,
+  starts nothing, and is made again.
+
 Three ways to start it:
 
 - **From a bootable installer**, to make the first stick: the release
