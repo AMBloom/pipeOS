@@ -20,6 +20,18 @@ depend() {
 
 start_pre() {
 	mkdir -p /run/pipeos
+	# the working set (crates/pipeosd/src/working.rs): at most 128 MB. It
+	# stays when pipeosd is stopped, and pipeosd finds it there again.
+	if ! mountpoint -q /run/pipeos/working; then
+		mkdir -p /run/pipeos/working
+		mount -t tmpfs -o size=128m,mode=0700,nosuid,nodev,noexec working /run/pipeos/working
+	fi
+}
+
+# The working set goes to the stick before the box restarts or is switched
+# off. If it cannot, the box stops all the same and the console says why.
+stop_pre() {
+	su -s /bin/sh pipeos -c "pipeos write-out" > /dev/console 2>&1 || true
 }
 
 # Started means its door is open: pipeosd looks at the slots and the saved

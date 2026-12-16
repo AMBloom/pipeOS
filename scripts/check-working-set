@@ -1,0 +1,72 @@
+#!/bin/sh
+# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ scripts/door-stand-ins scripts/as-root image/tools.lock scripts/c-compiler scripts/fetch-packages
+#
+# The working set (#520), with the real programs and a real memory that is
+# too small: what could not be read at the start stays on the stick (the
+# frozen version's defect #413), and the hourly write does happen. What a
+# restart and a power cut do is tried on the real system by
+# scripts/check-start.
+set -eu
+cd "$(dirname "$0")/.."
+
+if [ "${1:-}" != as-root ]; then
+    . scripts/door-stand-ins
+    # root, for the memory of a set size, which is mounted where only this
+    # check sees it
+    scripts/as-root "$t" unshare --mount sh scripts/check-working-set as-root "$t" "$bin"
+    exit
+fi
+
+t=$2 bin=$3 pid=''
+# all that is made here is root's, and only root can be sure to remove it
+trap 'kill -KILL $pid 2>/dev/null || true; umount "$t/memory" 2>/dev/null || true; rm -rf "$t/data" "$t/before" "$t/memory" "$t/memory.known" "$t/daemon.log" "$t/door.sock"' EXIT
+n=0; fail=0
+row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+ask() { out=$("$bin/pipeos" --socket "$t/door.sock" "$@" 2>&1) && rc=0 || rc=$?; }
+start() { # start SIZE [more options]: with a memory of that size, empty
+    umount "$t/memory" 2>/dev/null || true
+    rm -f "$t/memory.known"; mkdir -p "$t/memory"
+    mount -t tmpfs -o "size=$1" working "$t/memory"; shift
+    "$bin/pipeosd" --allow-uid 0 --socket "$t/door.sock" --sys-root "$t/sys" --data-volume "$t/data" \
+        --mounts "$t/mounts" --working-dir "$t/memory" "$@" 2>"$t/daemon.log" &
+    pid=$!
+    i=0
+    until ask version; echo "$out" | grep -q 'pipeosd [0-9u]'; do
+        i=$((i + 1)); [ "$i" -lt 200 ] || { echo "pipeosd did not start"; cat "$t/daemon.log"; exit 1; }
+        sleep 0.05
+    done
+}
+stop() { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; pid=; }
+
+kept=$t/data/working/history
+mkdir -p "$kept"
+echo first > "$kept/a-small"
+head -c 300000 /dev/zero | tr '\0' x > "$kept/large"
+echo last > "$kept/small"
+cp -a "$kept" "$t/before"
+start 128k
+read_at_start=$(ls "$t/memory/history")
+ask write-out; whole=$rc
+same=no; diff -r "$t/before" "$kept" >/dev/null && same=yes
+# and a new file of the same name does not take the place of the unread one
+echo new > "$t/memory/history/large"
+ask write-out
+[ "$read_at_start" = "a-small
+small" ] && [ "$whole" = 0 ] && [ "$same" = yes ] && grep -q 'working set: not read from the stick.*history/large: ' "$t/daemon.log" \
+    && [ "$rc" = 0 ] && [ "$(cat "$kept/large")" = new ] && cmp -s "$kept/large.unread-1" "$t/before/large" && r=ok \
+    || { r=no; echo "$out"; cat "$t/daemon.log"; ls -l "$kept"; }
+row "a start that could read only part of it deletes nothing on the stick, and says what it could not read" "$r"
+stop
+
+start 1m --write-out-every 1
+echo later > "$t/memory/history/later"
+at_once=$(ls "$kept" | grep -c '^later$' || true)
+i=0
+until [ -s "$kept/later" ] || [ "$i" -ge 50 ]; do i=$((i + 1)); sleep 0.1; done
+hourly=$("$bin/pipeosd" --help 2>&1 | grep -c 'default 3600' || true)
+[ "$at_once" = 0 ] && [ "$(cat "$kept/later" 2>/dev/null)" = later ] && [ "$hourly" = 1 ] && r=ok || { r=no; cat "$t/daemon.log"; }
+row "it is written to the stick by itself each time the hour is over (a second, here)" "$r"
+stop
+
+echo "$((n))/$n rows run"
+exit "$fail"

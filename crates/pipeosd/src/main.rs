@@ -11,6 +11,7 @@ mod health;
 mod jobs;
 mod slots;
 mod state;
+mod working;
 
 use std::fs;
 use std::io;
@@ -41,12 +42,14 @@ struct Settings {
     command_line: PathBuf,
     boot_dir: Option<PathBuf>,
     release_keys: PathBuf,
+    working: working::Working,
+    write_out_every: Duration,
 }
 
 const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root DIR] [--health-limit SECONDS]
                [--data-volume DIR] [--state-dir DIR] [--mounts FILE]
                [--dev-root DIR] [--command-line FILE] [--boot-dir DIR]
-               [--release-keys DIR]
+               [--release-keys DIR] [--working-dir DIR] [--write-out-every SECONDS]
        pipeosd --version
 
   --allow-uid UID   the one user whose requests are carried out (required)
@@ -66,7 +69,12 @@ const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root 
                     this pipeosd mounts it itself for as long as it needs
   --release-keys DIR
                     the two public keys a release must be signed by are in
-                    DIR instead of /etc/pipeos/release-keys";
+                    DIR instead of /etc/pipeos/release-keys
+  --working-dir DIR the memory the working set is kept in (default working,
+                    beside the socket)
+  --write-out-every SECONDS
+                    how often the working set is written to the data volume
+                    (default 3600)";
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>, String> {
     let mut socket = PathBuf::from(door::DEFAULT_SOCKET);
@@ -79,6 +87,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
     let mut dev_root = PathBuf::from("/dev");
     let mut command_line = PathBuf::from("/proc/cmdline");
     let mut boot_dir = None;
+    let mut working_dir = None;
+    let mut write_out_every = Duration::from_secs(3600);
     let mut release_keys = PathBuf::from(release::signature::Keys::IN_THE_IMAGE);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
@@ -92,6 +102,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
             "--dev-root" => dev_root = value("--dev-root")?.into(),
             "--command-line" => command_line = value("--command-line")?.into(),
             "--boot-dir" => boot_dir = Some(PathBuf::from(value("--boot-dir")?)),
+            "--working-dir" => working_dir = Some(PathBuf::from(value("--working-dir")?)),
             "--release-keys" => release_keys = value("--release-keys")?.into(),
             "--allow-uid" => {
                 let text = value("--allow-uid")?;
@@ -101,21 +112,19 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
                 );
             }
             "--health-limit" => {
-                let text = value("--health-limit")?;
-                health_limit = match text.parse::<u64>() {
-                    Ok(seconds) if seconds > 0 => Duration::from_secs(seconds),
-                    _ => {
-                        return Err(format!(
-                            "--health-limit: '{text}' is not a number of seconds, 1 or more"
-                        ));
-                    }
-                };
+                health_limit = seconds("--health-limit", &value("--health-limit")?)?;
+            }
+            "--write-out-every" => {
+                write_out_every = seconds("--write-out-every", &value("--write-out-every")?)?;
             }
             other => return Err(format!("unknown argument '{other}'")),
         }
     }
     let allow_uid = allow_uid.ok_or("--allow-uid is required: pipeosd serves one user and has no default")?;
+    let memory = working_dir.unwrap_or_else(|| socket.with_file_name("working"));
     Ok(Some(Settings {
+        working: working::Working::new(&memory, &data_volume.join("working")),
+        write_out_every,
         socket,
         allow_uid,
         sys_root,
@@ -128,6 +137,13 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
         boot_dir,
         release_keys,
     }))
+}
+
+fn seconds(name: &str, text: &str) -> Result<Duration, String> {
+    match text.parse::<u64>() {
+        Ok(seconds) if seconds > 0 => Ok(Duration::from_secs(seconds)),
+        _ => Err(format!("{name}: '{text}' is not a number of seconds, 1 or more")),
+    }
 }
 
 fn main() -> ExitCode {
@@ -162,6 +178,9 @@ fn serve(settings: Settings) -> io::Result<()> {
     if let Err(why) = close_directories(&settings) {
         eprintln!("pipeosd: {why}");
     }
+    if let Err(why) = health::data_volume_is_mounted(&places(&settings)).and_then(|()| settings.working.fill()) {
+        eprintln!("pipeosd: working set: {why}");
+    }
     let listener = listen(&settings.socket)?;
     eprintln!(
         "pipeosd: listening on {} for user {}",
@@ -173,6 +192,17 @@ fn serve(settings: Settings) -> io::Result<()> {
         // the door is open now, which the verdict's first check needs
         let settings = Arc::clone(&settings);
         thread::spawn(move || decide_trial(&settings, &trying));
+    }
+    {
+        let settings = Arc::clone(&settings);
+        thread::spawn(move || {
+            loop {
+                thread::sleep(settings.write_out_every);
+                if let Err(why) = write_out(&settings) {
+                    eprintln!("pipeosd: working set: {why}");
+                }
+            }
+        });
     }
     let busy = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
@@ -298,11 +328,17 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
                 Err(e) => Response::Refused { reason: e.to_string() },
             }
         }
+        Request::WriteOut {} => match write_out(settings) {
+            Ok(()) => Response::WrittenOut {},
+            Err(reason) => Response::Refused { reason },
+        },
         Request::SetJob { job, script } => match with_jobs(job, settings, |data| jobs::set(data, job, script)) {
             Ok(()) => Response::JobSaved { job: job.clone() },
             Err(reason) => Response::Refused { reason },
         },
-        Request::RunJob { job } => match with_jobs(job, settings, |data| jobs::run(data, job, door::JOB_LIMIT)) {
+        Request::RunJob { job } => match with_jobs(job, settings, |data| {
+            jobs::run(data, job, door::JOB_LIMIT, &settings.working)
+        }) {
             Ok(jobs::Ran { code, output }) => Response::JobRan { code, output },
             Err(reason) => Response::Refused { reason },
         },
@@ -320,6 +356,12 @@ fn with_jobs<T>(job: &str, settings: &Settings, work: impl FnOnce(&Path) -> Resu
     }
     close_directories(settings)?;
     work(&settings.data_volume)
+}
+
+/// Writes the working set to the stick, if the data volume is mounted.
+fn write_out(settings: &Settings) -> Result<(), String> {
+    health::data_volume_is_mounted(&places(settings))?;
+    settings.working.write_out()
 }
 
 /// Closes the data volume's directories, if it is mounted.

@@ -108,7 +108,8 @@ USB disk driver (`docs/boot-and-update.md` section 10).
   partition with that ID to appear, and takes partition 2 (slot a) or 3
   (slot b) **of the same disk**. It never looks at a partition's name or
   label, so a second stick with the same names is not used (#455).
-- It mounts the slot read-only, puts a memory layer over it, prints one
+- It mounts the slot read-only, puts a memory layer of at most 512 MB over
+  it (the working set has its own 128 MB, #520), prints one
   line (`pipeos-startup: disk <ID> slot a (/dev/sda2) version 2027.03`), and
   hands over to the system's `/sbin/init`.
 - If anything fails it says why in one line, waits five seconds and
@@ -343,8 +344,6 @@ written in the release's notes (#381):
   (#375, #437). Today nothing changes `good`.
 - That an M920q starts from this stick, and that its firmware lets GRUB
   save its settings (#404).
-- The memory layer takes the kernel's default limit, half the machine's
-  memory. What it should be is set with the working set (#413).
 - Firmware for the M920q (#404).
 - The release workflow on GitHub's builders. When it exists it publishes a
   pre-release that is never marked latest (`CLAUDE.md`,

@@ -28,6 +28,8 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
   name NEW    give this box a name
   set-job NAME FILE
               give the job NAME the script in FILE
+  write-out   write what is kept in memory (logs, usage, the history of
+              jobs) to the stick now, and not within the hour
   run-job NAME
               run a job now, as its own user, and print what it printed
 
@@ -225,6 +227,17 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("write-out") => match door::ask_within(&socket, &Request::WriteOut {}, door::HEALTH_LIMIT) {
+            Ok(Response::WrittenOut {}) => {
+                println!("written to the stick");
+                ExitCode::SUCCESS
+            }
+            Ok(other) => unexpected(other),
+            Err(e) => {
+                eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+                ExitCode::FAILURE
+            }
+        },
         Some("run-job") => {
             let Some(job) = new_name else {
                 return usage("run-job needs the job's name");
