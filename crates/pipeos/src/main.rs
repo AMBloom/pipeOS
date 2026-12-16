@@ -26,6 +26,10 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               what became of the versions that were tried
   name        this box's name
   name NEW    give this box a name
+  set-job NAME FILE
+              give the job NAME the script in FILE
+  run-job NAME
+              run a job now, as its own user, and print what it printed
 
   --socket PATH   where pipeosd listens (default /run/pipeos/door.sock)";
 
@@ -50,6 +54,7 @@ fn main() -> ExitCode {
     let mut socket = PathBuf::from(door::DEFAULT_SOCKET);
     let mut command = None;
     let mut new_name = None;
+    let mut script = None;
     let mut yes = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -64,7 +69,12 @@ fn main() -> ExitCode {
             }
             "--yes" if command.as_deref() == Some("go-back") => yes = true,
             _ if command.is_none() => command = Some(arg),
-            _ if matches!(command.as_deref(), Some("name" | "update")) && new_name.is_none() => new_name = Some(arg),
+            _ if matches!(command.as_deref(), Some("name" | "update" | "set-job" | "run-job"))
+                && new_name.is_none() =>
+            {
+                new_name = Some(arg);
+            }
+            _ if command.as_deref() == Some("set-job") && script.is_none() => script = Some(arg),
             other => return usage(&format!("unexpected argument '{other}'")),
         }
     }
@@ -184,6 +194,49 @@ fn main() -> ExitCode {
                 Ok(Response::Name { name }) => {
                     println!("{}", name.unwrap_or_else(|| "not named yet".into()));
                     ExitCode::SUCCESS
+                }
+                Ok(other) => unexpected(other),
+                Err(e) => {
+                    eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("set-job") => {
+            let (Some(job), Some(file)) = (new_name, script) else {
+                return usage("set-job needs the job's name and the script's file");
+            };
+            let script = match std::fs::read_to_string(&file) {
+                Ok(script) => script,
+                Err(e) => {
+                    eprintln!("pipeos: {file} cannot be read: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            match door::ask(&socket, &Request::SetJob { job, script }) {
+                Ok(Response::JobSaved { job }) => {
+                    println!("{job}: saved");
+                    ExitCode::SUCCESS
+                }
+                Ok(other) => unexpected(other),
+                Err(e) => {
+                    eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("run-job") => {
+            let Some(job) = new_name else {
+                return usage("run-job needs the job's name");
+            };
+            match door::ask_within(&socket, &Request::RunJob { job }, door::JOB_LIMIT + 2 * door::TIMEOUT) {
+                Ok(Response::JobRan { code, output }) => {
+                    println!("{}", output.trim_end_matches('\n'));
+                    if code == Some(0) {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::FAILURE
+                    }
                 }
                 Ok(other) => unexpected(other),
                 Err(e) => {

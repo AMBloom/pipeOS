@@ -60,6 +60,12 @@ if grep -q "^pipeos:" "$root/etc/passwd"; then no "a package already made a user
 echo 'pipeos:x:800:800:pipeOS:/var/empty:/sbin/nologin' >> "$root/etc/passwd"
 echo 'pipeos:x:800:' >> "$root/etc/group"
 echo 'pipeos:!::0:::::' >> "$root/etc/shadow"
+# and the user the assistant runs as (#438): it may ask pipeosd for nothing.
+# Jobs have numbers from 10000 (crates/pipeosd/src/jobs.rs) and no line here.
+if grep -q "^pipeos-assistant:" "$root/etc/passwd"; then no "a package already made a user named pipeos-assistant"; fi
+echo 'pipeos-assistant:x:801:801:the assistant:/var/empty:/sbin/nologin' >> "$root/etc/passwd"
+echo 'pipeos-assistant:x:801:' >> "$root/etc/group"
+echo 'pipeos-assistant:!::0:::::' >> "$root/etc/shadow"
 
 # the system's own files, image/system: each goes where it lies there, root's,
 # runnable if it is runnable in the commit

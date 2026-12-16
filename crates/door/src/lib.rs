@@ -34,6 +34,9 @@ pub const HEALTH_LIMIT: Duration = Duration::from_secs(30);
 /// stick needs minutes for it.
 pub const UPDATE_LIMIT: Duration = Duration::from_secs(30 * 60);
 
+/// How long a job may run. Then it is stopped.
+pub const JOB_LIMIT: Duration = Duration::from_secs(10 * 60);
+
 /// Everything `pipeos` may ask `pipeosd` to do. Adding a line here is how a
 /// new privileged action comes to exist, and each one gets a test.
 ///
@@ -73,6 +76,20 @@ pub enum Request {
     SetName {
         /// The new name.
         name: String,
+    },
+    /// Give a job what it runs. A new job gets a folder and a user of its
+    /// own.
+    SetJob {
+        /// The job.
+        job: String,
+        /// The script, whole, with its first line saying what runs it.
+        script: String,
+    },
+    /// Run a job now, as its own user, and wait for it: at most
+    /// [`JOB_LIMIT`].
+    RunJob {
+        /// The job.
+        job: String,
     },
 }
 
@@ -145,6 +162,18 @@ pub enum Response {
         waiting: Option<String>,
         /// What became of each version that was tried, oldest first.
         tried: Vec<Tried>,
+    },
+    /// The answer to [`Request::SetJob`].
+    JobSaved {
+        /// The job.
+        job: String,
+    },
+    /// The answer to [`Request::RunJob`]: it ran, well or not.
+    JobRan {
+        /// The number it ended with; `None` if something stopped it.
+        code: Option<i32>,
+        /// The end of what it printed.
+        output: String,
     },
     /// The request was not carried out.
     Refused {
@@ -293,6 +322,11 @@ mod tests {
             Request::GoBack {},
             Request::Update { file: "/x".into() },
             named,
+            Request::SetJob {
+                job: "x".into(),
+                script: "#!/bin/sh\n".into(),
+            },
+            Request::RunJob { job: "x".into() },
         ] {
             let mut out = Vec::new();
             write_frame(&mut out, &request).unwrap();

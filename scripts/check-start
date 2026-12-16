@@ -96,6 +96,8 @@ id=$(vm --decoy "$t/decoy" --run 'd=$(awk "\$2 == \"/data\" { print \$1, \$3, \$
         echo "mounted from a disk: $(grep -c "^/dev/" /proc/mounts)"
         su -s /bin/sh pipeos -c "pipeos version; pipeos health"
         echo "as root: $(pipeos hardware 2>&1)"
+        printf "#!/bin/sh\necho job: \$(id -u) \$(grep -c NoNewPrivs:.1 /proc/self/status)\ncat /data/state/version\n" > /tmp/job
+        su -s /bin/sh pipeos -c "pipeos set-job first /tmp/job; pipeos run-job first"
         echo "runs as: $(ps -o user,args | grep "[p]ipeosd --allow-uid")"
         sleep 2
         awk "/^MemTotal:/ { t = \$2 } /^MemAvailable:/ { a = \$2 } END { print \"in use: \" int((t - a) / 1024) }" /proc/meminfo' \
@@ -126,6 +128,11 @@ grep -q '^pipeos 2027.03' "$log" && grep -q '^pipeosd 2027.03' "$log" && grep -q
     && grep -q '^as root: pipeos: refused: this user may not ask' "$log" \
     && grep -q '^runs as: root .*pipeosd --allow-uid 800' "$log" && r=ok || r=no
 row "pipeosd is running: the user pipeos is answered and the health verdict is pass; root is refused" "$r"
+
+# scripts/check-jobs tries the rest; this is that the box itself has what
+# running a job takes (#438)
+grep -q '^job: 10000 1' "$log" && grep -q '^cat: /data/state/version: Permission denied' "$log" && r=ok || r=no
+row "a job runs on the box as a user of its own and is refused the saved state" "$r"
 
 # what running costs, printed so that a change shows, and bounded so that a
 # jump stops the check: memory in use once the system has started (total
