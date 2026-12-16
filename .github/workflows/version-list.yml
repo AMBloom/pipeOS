@@ -1,0 +1,30 @@
+name: version-list
+
+# Starts the job on `next` that signs W27's version list: on the 1st of each
+# month, or by hand to put a release on the list or take one off. GitHub
+# starts scheduled and by-hand workflows only from the default branch, so
+# this is here and everything else is on `next`
+# (.github/workflows/version-list.yml there). Nothing on this branch, and no
+# box running this version, uses it.
+on:
+  schedule:
+    - cron: "17 6 1 * *"
+  workflow_dispatch:
+    inputs:
+      add:
+        description: A W27 version to put on the list, such as 2027.03
+        type: string
+      withdraw:
+        description: A W27 version to take off it
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  sign:
+    uses: securedataresearch/pipeOS/.github/workflows/version-list.yml@next
+    with:
+      add: ${{ inputs.add || '' }}
+      withdraw: ${{ inputs.withdraw || '' }}
+    secrets: inherit
