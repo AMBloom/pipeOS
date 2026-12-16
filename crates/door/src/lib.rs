@@ -88,6 +88,17 @@ pub enum Request {
     /// Write the working set, which is kept in memory, to the stick now.
     /// It is asked for when the box stops; otherwise it happens hourly.
     WriteOut {},
+    /// Take a version list: which versions this box may be offered. It is
+    /// refused unless both release keys signed it and it is no older than
+    /// the one the box has.
+    AcceptList {
+        /// The list, whole.
+        list: String,
+        /// Its signature file, whole.
+        signature: String,
+    },
+    /// Is there a newer version this box may be offered?
+    Offer {},
     /// What the clock says, when it was last set, and whether it can be
     /// right. It is not part of the health verdict, which decides whether
     /// an update is kept.
@@ -134,6 +145,18 @@ pub enum Response {
     Name {
         /// The box's name.
         name: Option<String>,
+    },
+    /// The answer to [`Request::AcceptList`] and [`Request::Offer`].
+    Offer {
+        /// The version that is running.
+        running: String,
+        /// The newest version the box may be offered, if one is newer.
+        newer: Option<String>,
+        /// The day the list was signed, such as 2027-03-02.
+        signed: Option<String>,
+        /// Why nothing can be said about newer versions: there is no list,
+        /// or it is out of date.
+        problem: Option<String>,
     },
     /// The answer to [`Request::Clock`] and [`Request::SetClock`]. Times are
     /// seconds since 1970-01-01, UTC.
@@ -353,6 +376,11 @@ mod tests {
             Request::RunJob { job: "x".into() },
             Request::WriteOut {},
             Request::Clock {},
+            Request::Offer {},
+            Request::AcceptList {
+                list: "{}".into(),
+                signature: "{}".into(),
+            },
             Request::SetClock { seconds: 1 },
         ] {
             let mut out = Vec::new();

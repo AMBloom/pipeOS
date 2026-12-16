@@ -315,6 +315,12 @@ Which releases a box may be offered (`docs/boot-and-update.md` section 5,
 
 Whether the list is genuine is the signature's business, checked first.
 
+A box keeps the newest list it has accepted, with its number, beside the
+saved state and not in it (`crates/pipeosd/src/offers.rs`): going back to an
+earlier version does not take it back. `pipeos updates LIST` gives the box a
+list, and `pipeos updates` says whether there is a newer version. Fetching the
+list, and signing it again each month, are not built yet.
+
 ## What is kept for each release
 
 Decided by Sam on 2026-12-15 (#501); not built yet.

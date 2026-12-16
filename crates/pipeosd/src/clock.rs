@@ -14,6 +14,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use release::list::Day;
+
+use crate::offers;
+
 /// In the state directory, the second the clock was last set. It is not a
 /// part of the saved state: going back to an older version must not take it
 /// back too.
@@ -36,7 +40,7 @@ pub struct Clock {
 /// Looks at the clock. When a time server has set it since, that is saved in
 /// `state_dir`, for a start without one.
 pub fn look(state_dir: &Path) -> Clock {
-    let now = seconds(SystemTime::now());
+    let now = now();
     let saved = saved(state_dir);
     let last_set = match from_a_server().filter(|set| *set <= now) {
         Some(set) => {
@@ -51,7 +55,7 @@ pub fn look(state_dir: &Path) -> Clock {
     Clock {
         now,
         last_set,
-        wrong: wrong(now, built(), last_set).map(Into::into),
+        wrong: wrong(now, built(), last_set, offers::signed(state_dir)).map(Into::into),
     }
 }
 
@@ -69,11 +73,13 @@ pub fn set(state_dir: &Path, to: Seconds) -> Result<(), String> {
 
 /// Why the clock cannot be right, if it cannot: it is before a moment that
 /// is known to have been.
-fn wrong(now: Seconds, built: Seconds, last_set: Option<Seconds>) -> Option<&'static str> {
+fn wrong(now: Seconds, built: Seconds, last_set: Option<Seconds>, list: Option<Day>) -> Option<&'static str> {
     if now < built {
         Some("it is before this version of pipeOS was made")
     } else if last_set.is_some_and(|set| now < set) {
         Some("it is before the time it was last set")
+    } else if list.is_some_and(|signed| Day::from_clock(now) < signed) {
+        Some("it is before the day the newest version list was signed")
     } else {
         None
     }
@@ -81,11 +87,16 @@ fn wrong(now: Seconds, built: Seconds, last_set: Option<Seconds>) -> Option<&'st
 
 /// When this version was made: every file in the image carries the time of
 /// the commit it was built from.
-fn built() -> Seconds {
+pub fn built() -> Seconds {
     std::env::current_exe()
         .and_then(fs::metadata)
         .and_then(|about| about.modified())
         .map_or(0, seconds)
+}
+
+/// What the clock says.
+pub fn now() -> Seconds {
+    seconds(SystemTime::now())
 }
 
 fn seconds(time: SystemTime) -> Seconds {
@@ -138,10 +149,11 @@ mod tests {
 
     #[test]
     fn a_clock_before_a_moment_that_has_been_is_wrong() {
-        assert_eq!(wrong(200, 100, Some(150)), None);
-        assert_eq!(wrong(200, 100, None), None);
-        assert!(wrong(99, 100, None).is_some());
-        assert!(wrong(120, 100, Some(150)).is_some());
+        assert!(wrong(200, 100, Some(150), Day::parse("2000-01-01")).is_some());
+        assert_eq!(wrong(200, 100, Some(150), None), None);
+        assert_eq!(wrong(200, 100, None, None), None);
+        assert!(wrong(99, 100, None, None).is_some());
+        assert!(wrong(120, 100, Some(150), None).is_some());
     }
 
     #[test]

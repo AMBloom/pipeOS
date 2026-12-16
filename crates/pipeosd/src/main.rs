@@ -10,6 +10,7 @@ mod clock;
 mod hardware;
 mod health;
 mod jobs;
+mod offers;
 mod slots;
 mod state;
 mod working;
@@ -338,6 +339,19 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
                 Err(reason) => Response::Refused { reason },
             }
         }
+        Request::Offer {} => the_offer(settings),
+        Request::AcceptList { list, signature } => {
+            let accepted = release::signature::Keys::read(&settings.release_keys)
+                .map_err(|e| format!("this version's release keys cannot be read: {e}"))
+                .and_then(|keys| {
+                    health::data_volume_is_mounted(&places(settings))?;
+                    offers::accept(&settings.state_dir, &keys, list, signature)
+                });
+            match accepted {
+                Ok(()) => the_offer(settings),
+                Err(reason) => Response::Refused { reason },
+            }
+        }
         Request::Clock {} => the_clock(settings),
         Request::SetClock { seconds } => match clock::set(&settings.state_dir, *seconds) {
             Ok(()) => the_clock(settings),
@@ -356,6 +370,16 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
         Request::Health {} => Response::Health {
             verdict: health::verdict(health::checks(&places(settings)), settings.health_limit),
         },
+    }
+}
+
+fn the_offer(settings: &Settings) -> Response {
+    let offer = offers::look(&settings.state_dir, release::Version::built_as());
+    Response::Offer {
+        running: release::Version::built_as_text(),
+        newer: offer.newer.map(|version| version.to_string()),
+        signed: offer.signed.map(|day| day.to_string()),
+        problem: offer.problem,
     }
 }
 

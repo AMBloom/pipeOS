@@ -133,6 +133,60 @@ row "go-back: once an update has written over the other slot, there is no versio
 stop
 unset MOUNT_SAYS
 
+# the version list (#456): which versions the box may be offered
+as_version 2027.03; as_version 2027.05
+day() { date -u -d "$1" +%Y-%m-%d; }
+sha=$(printf '%0128d' 0)
+list() { # list NUMBER VERSION...: a list signed yesterday by both keys, in $t/list-NUMBER
+    number=$1 entries=''; shift
+    for v in "$@"; do entries="$entries,{\"version\":\"$v\",\"size\":1,\"sha512\":\"$sha\"}"; done
+    echo "{\"format\":1,\"number\":$number,\"signed\":\"$(day yesterday)\",\"stale-after\":\"$(day '+89 days')\",\"versions\":[${entries#,}]}" > "$t/list-$number"
+    sign_list "$t/list-$number" "$ed" "$ml"
+}
+sign_list() { PIPEOS_RELEASE_KEY_ED25519=$2 PIPEOS_RELEASE_KEY_ML_DSA_87=$3 "$bin/pipeos-sign" sign version-list "$1"; }
+list 7 2027.03 2027.04 2027.05; list 8 2027.03 2027.04; list 9 2027.03 2027.05
+pipeosd=$t/pipeosd-2027.03 on_slot a
+# a list with a signature missing, and then each made with a wrong secret
+cp "$t/list-8" "$t/bad"; said=
+sed 's/,{"algorithm":"ml-dsa-87"[^}]*}//' "$t/list-8.sig" > "$t/bad.sig"
+ask updates "$t/bad"; said="$said$rc$out
+"
+sign_list "$t/bad" "$ml" "$ml"; ask updates "$t/bad"; said="$said$rc$out
+"
+sign_list "$t/bad" "$ed" "$ed"; ask updates "$t/bad"; said="$said$rc$out
+"
+[ "$(echo "$said" | grep -c '^1pipeos: refused: the version list is not a signed one: ')" = 3 ] \
+    && [ ! -e "$t/data/state/version-list" ] && r=ok || { r=no; echo "$said"; }
+row "a version list with either signature missing or wrong is refused" "$r"
+ask updates "$t/list-8"; first=$out
+ask updates "$t/list-7"
+[ "$(echo "$first" | tail -n 1)" = "updates   2027.04 is newer, by the list of $(day yesterday)" ] \
+    && echo "$rc$out" | grep -q '^1pipeos: refused: the version list is number 7, and this box has already accepted number 8$' && r=ok || { r=no; echo "$first / $out"; }
+row "the box offers the newest version on the list, and refuses an older list that is well signed and names a withdrawn one" "$r"
+stop
+# updated, and gone back: the newer version took list 9, and the older one
+# still refuses 8
+pipeosd=$t/pipeosd-2027.05 on_slot a; ask updates "$t/list-9"; first=$out; stop
+pipeosd=$t/pipeosd-2027.03 on_slot a; ask updates "$t/list-8"; again=$rc$out; ask updates
+[ "$(echo "$first" | tail -n 1)" = "updates   none newer, by the list of $(day yesterday)" ] \
+    && echo "$again" | grep -q '^1pipeos: refused: .* already accepted number 9$' && echo "$out" | grep -q '2027.05 is newer' && r=ok || { r=no; echo "$first / $again / $out"; }
+row "going back to the version before does not take back which lists the box has seen" "$r"
+# the list it has, its last day made yesterday; and then signed on a day that
+# the clock says has not come
+kept=$t/data/state/version-list; cp "$kept" "$t/kept"
+sed "s/$(day '+89 days')/$(day yesterday)/" "$t/kept" > "$kept"
+ask updates; said=$rc$out; ask health
+echo "$said" | grep -q '^updates   not known: the version list is out of date' && ! echo "$said" | grep -q newer \
+    && echo "$out" | head -n 1 | grep -qx pass && echo "$out" | grep -q '^updates   not known: the version list is out of date' && r=ok || { r=no; echo "$said / $out"; }
+row "a list past its last day offers nothing, and the health check says it is out of date" "$r"
+sed "s/$(day yesterday)/$(day '+3 days')/g" "$t/kept" > "$kept"
+ask clock
+[ "$rc" = 1 ] && echo "$out" | grep -q '^clock     wrong: it is before the day the newest version list was signed$' && r=ok || { r=no; echo "$out"; }
+row "a clock that is behind the newest list accepted is reported as wrong" "$r"
+stop
+rm -f "$kept"
+unset pipeosd
+
 # the new version has started (#375): the copy says slot b is being tried,
 # GRUB has cleared its own word, and the box is on slot b
 trial='{"format":1,"good":"a","trying":{"slot":"b","version":"2027.04","purpose":"update","handed-over":HANDED},"repairs":0}'

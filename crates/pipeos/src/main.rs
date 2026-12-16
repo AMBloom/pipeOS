@@ -5,7 +5,7 @@
 
 mod announce;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use door::{Request, Response, Verdict};
@@ -31,6 +31,10 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
   name NEW    give this box a name
   set-job NAME FILE
               give the job NAME the script in FILE
+  updates     is there a newer version this box may be offered
+  updates LIST
+              take the version list in the file LIST, which must have its
+              signature file, LIST.sig, beside it
   clock       what the clock says, when it was last set, and whether it
               can be right
   set-clock SECONDS
@@ -82,7 +86,7 @@ fn main() -> ExitCode {
             _ if command.is_none() => command = Some(arg),
             _ if matches!(
                 command.as_deref(),
-                Some("name" | "update" | "set-job" | "run-job" | "set-clock")
+                Some("name" | "update" | "set-job" | "run-job" | "set-clock" | "updates")
             ) && new_name.is_none() =>
             {
                 new_name = Some(arg);
@@ -238,6 +242,7 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("updates") => updates(&socket, new_name),
         Some("clock") => match door::ask(&socket, &Request::Clock {}) {
             Ok(answer) => show_clock(answer),
             Err(e) => {
@@ -304,6 +309,9 @@ fn main() -> ExitCode {
                 if let Ok(clock @ Response::Clock { .. }) = door::ask(&socket, &Request::Clock {}) {
                     let _ = show_clock(clock);
                 }
+                if let Ok(Response::Offer { problem: Some(why), .. }) = door::ask(&socket, &Request::Offer {}) {
+                    println!("updates   not known: {why}");
+                }
                 ExitCode::SUCCESS
             }
             Ok(Response::Health {
@@ -321,6 +329,45 @@ fn main() -> ExitCode {
         Some(other) => usage(&format!("unknown command '{other}'")),
         None => usage("no command given"),
     }
+}
+
+/// Says whether there is a newer version, after giving `pipeosd` the version
+/// list in `file`, if there is one.
+fn updates(socket: &Path, file: Option<String>) -> ExitCode {
+    let request = match file {
+        None => Request::Offer {},
+        Some(file) => {
+            let read = |name: String| std::fs::read_to_string(&name).map_err(|e| format!("{name}: {e}"));
+            match (read(file.clone()), read(format!("{file}.sig"))) {
+                (Ok(list), Ok(signature)) => Request::AcceptList { list, signature },
+                (Err(e), _) | (_, Err(e)) => {
+                    eprintln!("pipeos: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+    };
+    let (running, newer, signed, problem) = match door::ask(socket, &request) {
+        Ok(Response::Offer {
+            running,
+            newer,
+            signed,
+            problem,
+        }) => (running, newer, signed, problem),
+        Ok(other) => return unexpected(other),
+        Err(e) => {
+            eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("running   {running}");
+    if let Some(why) = problem {
+        println!("updates   not known: {why}");
+        return ExitCode::FAILURE;
+    }
+    let newer = newer.map_or("none newer".into(), |newer| format!("{newer} is newer"));
+    println!("updates   {newer}, by the list of {}", signed.unwrap_or_default());
+    ExitCode::SUCCESS
 }
 
 /// Prints what is known about the clock. One that cannot be right is a
