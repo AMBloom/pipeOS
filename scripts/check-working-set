@@ -18,7 +18,8 @@ if [ "${1:-}" != as-root ]; then
 fi
 
 t=$2 bin=$3 pid=''
-trap 'kill -KILL $pid 2>/dev/null || true; umount "$t/memory" 2>/dev/null || true; rm -rf "$t/data"' EXIT
+# all that is made here is root's, and only root can be sure to remove it
+trap 'kill -KILL $pid 2>/dev/null || true; umount "$t/memory" 2>/dev/null || true; rm -rf "$t/data" "$t/before" "$t/memory" "$t/memory.known" "$t/daemon.log" "$t/door.sock"' EXIT
 n=0; fail=0
 row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
 ask() { out=$("$bin/pipeos" --socket "$t/door.sock" "$@" 2>&1) && rc=0 || rc=$?; }
