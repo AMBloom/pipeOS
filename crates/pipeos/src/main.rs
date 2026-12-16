@@ -14,7 +14,8 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
 
   version     the version of this program and of pipeosd
   hardware    what this box's hardware says it is
-  health      is this box healthy: pass, or fail and why
+  health      is this box healthy: pass, or fail and why; and what is
+              known about its clock
   update FILE update to the system image in FILE, which must have its
               signature file, FILE.sig, beside it: check it, write it to
               the slot this box is not running from, read it back, check
@@ -30,6 +31,10 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
   name NEW    give this box a name
   set-job NAME FILE
               give the job NAME the script in FILE
+  clock       what the clock says, when it was last set, and whether it
+              can be right
+  set-clock SECONDS
+              set the clock: SECONDS since 1970, as `date +%s` prints
   announce    answer for this box's name on the local network, until it
               is stopped; the box runs this by itself
   write-out   write what is kept in memory (logs, usage, the history of
@@ -75,8 +80,10 @@ fn main() -> ExitCode {
             }
             "--yes" if command.as_deref() == Some("go-back") => yes = true,
             _ if command.is_none() => command = Some(arg),
-            _ if matches!(command.as_deref(), Some("name" | "update" | "set-job" | "run-job"))
-                && new_name.is_none() =>
+            _ if matches!(
+                command.as_deref(),
+                Some("name" | "update" | "set-job" | "run-job" | "set-clock")
+            ) && new_name.is_none() =>
             {
                 new_name = Some(arg);
             }
@@ -231,6 +238,25 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("clock") => match door::ask(&socket, &Request::Clock {}) {
+            Ok(answer) => show_clock(answer),
+            Err(e) => {
+                eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+                ExitCode::FAILURE
+            }
+        },
+        Some("set-clock") => {
+            let Some(seconds) = new_name.and_then(|text| text.parse().ok()) else {
+                return usage("set-clock needs a number of seconds since 1970");
+            };
+            match door::ask(&socket, &Request::SetClock { seconds }) {
+                Ok(answer) => show_clock(answer),
+                Err(e) => {
+                    eprintln!("pipeos: pipeosd not reached at {}: {e}", socket.display());
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some("announce") => match announce::serve(&socket) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -275,6 +301,9 @@ fn main() -> ExitCode {
                 verdict: Verdict::Pass {},
             }) => {
                 println!("pass");
+                if let Ok(clock @ Response::Clock { .. }) = door::ask(&socket, &Request::Clock {}) {
+                    let _ = show_clock(clock);
+                }
                 ExitCode::SUCCESS
             }
             Ok(Response::Health {
@@ -291,6 +320,27 @@ fn main() -> ExitCode {
         },
         Some(other) => usage(&format!("unknown command '{other}'")),
         None => usage("no command given"),
+    }
+}
+
+/// Prints what is known about the clock. One that cannot be right is a
+/// failure.
+fn show_clock(answer: Response) -> ExitCode {
+    let Response::Clock { now, last_set, wrong } = answer else {
+        return unexpected(answer);
+    };
+    let time = |seconds: u64| {
+        let (hour, minute) = (seconds / 3600 % 24, seconds / 60 % 60);
+        format!("{} {hour:02}:{minute:02} UTC", release::list::Day::from_clock(seconds))
+    };
+    let set = last_set.map_or("never set".into(), |set| format!("last set {}", time(set)));
+    println!("clock     {}, {set}", time(now));
+    match wrong {
+        Some(why) => {
+            println!("clock     wrong: {why}");
+            ExitCode::FAILURE
+        }
+        None => ExitCode::SUCCESS,
     }
 }
 

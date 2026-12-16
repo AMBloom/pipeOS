@@ -88,6 +88,15 @@ pub enum Request {
     /// Write the working set, which is kept in memory, to the stick now.
     /// It is asked for when the box stops; otherwise it happens hourly.
     WriteOut {},
+    /// What the clock says, when it was last set, and whether it can be
+    /// right. It is not part of the health verdict, which decides whether
+    /// an update is kept.
+    Clock {},
+    /// Set the clock, and the machine's own.
+    SetClock {
+        /// Seconds since 1970-01-01, UTC.
+        seconds: u64,
+    },
     /// Run a job now, as its own user, and wait for it: at most
     /// [`JOB_LIMIT`].
     RunJob {
@@ -125,6 +134,16 @@ pub enum Response {
     Name {
         /// The box's name.
         name: Option<String>,
+    },
+    /// The answer to [`Request::Clock`] and [`Request::SetClock`]. Times are
+    /// seconds since 1970-01-01, UTC.
+    Clock {
+        /// What the clock says now.
+        now: u64,
+        /// When it was last set; `None` if it never was on this box.
+        last_set: Option<u64>,
+        /// Why it cannot be right, if it cannot.
+        wrong: Option<String>,
     },
     /// The answer to [`Request::Update`]: the image is in the slot, the
     /// slot will be tried at the next start, and the box is restarting.
@@ -333,6 +352,8 @@ mod tests {
             },
             Request::RunJob { job: "x".into() },
             Request::WriteOut {},
+            Request::Clock {},
+            Request::SetClock { seconds: 1 },
         ] {
             let mut out = Vec::new();
             write_frame(&mut out, &request).unwrap();
