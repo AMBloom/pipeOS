@@ -1,0 +1,32 @@
+#!/bin/sh
+# Sign the image of a release that scripts/build-release has built, and
+# check it as a box will (docs/releases.md, "From a tag to a signed file").
+#
+#   scripts/sign-release OUT
+#
+# OUT is what build-release left. This writes the signature file beside the
+# image, pipeos-<version>.squashfs.sig, with the two secrets in
+# PIPEOS_RELEASE_KEY_ED25519 and PIPEOS_RELEASE_KEY_ML_DSA_87.
+#
+# Then it takes the public keys out of the finished image and checks the
+# signatures against those. If either fails there is no signature file, and
+# so nothing to publish: an image that carries other keys (a trial's, or
+# after a mistake with the secrets) is never released.
+set -eu
+[ $# -eq 1 ] || { echo "usage: scripts/sign-release OUT" >&2; exit 2; }
+out=$1
+image=$out/pipeos-$(cat "$out/VERSION").squashfs
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+no() { rm -f "$image.sig"; echo "sign-release: refused: $*" >&2; exit 1; }
+[ -s "$image" ] || no "there is no image $image"
+
+"$out/pipeos-sign" sign image "$image" || no "the image was not signed"
+# with the locked unsquashfs, as everything that reads an image here
+mkdir "$t/tools"
+for p in "$out"/tool-packages/*.apk; do tar -xzf "$p" -C "$t/tools" 2>/dev/null; done
+"$t/tools/lib/ld-musl-x86_64.so.1" --library-path "$t/tools/lib:$t/tools/usr/lib" "$t/tools/usr/bin/unsquashfs" \
+    -q -n -d "$t/image" "$image" etc/pipeos/release-keys >/dev/null 2>&1 || true
+"$out/pipeos-sign" check image "$image" "$t/image/etc/pipeos/release-keys" \
+    || no "the image does not carry the keys it was signed with"
+echo "sign-release: $(basename "$image") signed, and checked against the keys in it"
