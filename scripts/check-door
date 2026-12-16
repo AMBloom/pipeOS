@@ -38,7 +38,7 @@ stop
 
 start "$(id -u)" --health-limit 2
 health
-[ "$rc" = 0 ] && [ "$out" = pass ] && r=ok || r=no
+[ "$rc" = 0 ] && [ "$(echo "$out" | head -n 1)" = pass ] && r=ok || r=no
 row "health: on a box whose pipeosd answers, the verdict is pass" "$r"
 
 # the door taken away: pipeosd is still reached, by a second name for the

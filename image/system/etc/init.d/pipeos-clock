@@ -1,0 +1,18 @@
+#!/sbin/openrc-run
+# Sets the clock from a public time server, and keeps it right
+# (/etc/pipeos/clock.conf, #525). Nothing waits for it: a box with no
+# internet starts with the time of the machine's own clock.
+
+description="Keeps the clock right"
+
+command=/usr/sbin/chronyd
+# in front, and says on the console only what went wrong
+command_args="-d -L 2 -F 1 -f /etc/pipeos/clock.conf"
+supervisor=supervise-daemon
+respawn_delay=5
+respawn_max=0
+error_log=/dev/console
+
+depend() {
+	need pipeos-net
+}

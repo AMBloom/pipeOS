@@ -277,6 +277,56 @@ grep -q '^heard: front-office.local 1 c0a84d01$' "$t/net" \
 [ "$r" = ok ] || grep '^heard: ' "$t/net" || show "$t/net"
 row "what it says to the network is its name and its address, and nothing else" "$r"
 
+# the clock (#525), in one start: the machine's own says 2020. First with no
+# network: it is reported, set by hand, and set too early. Then the cable is
+# plugged in and there is a time server: another machine, as above, which
+# says 2031 whatever the box says. (Its name is in the box's own list of
+# names, as no machine here reaches the internet.)
+# shellcheck disable=SC2016  # the command is for the shell in the machine
+vm --net --cable-at '^cable: out' --clock 2020-01-01T00:00:00 --run 'as() { su -s /bin/sh pipeos -c "$*"; }
+        as pipeos health
+        echo "by hand:"; as pipeos set-clock 1900000000
+        echo "own clock off by: $(($(cat /sys/class/rtc/rtc0/since_epoch) - $(date +%s)))"
+        echo "too early:"; as pipeos set-clock 1500000000 2>&1
+        unshare -n sleep 600 & sleep 1; other=$!
+        ip link add near type veth
+        for far in /sys/class/net/veth*; do far=${far##*/}; done
+        ip link set "$far" netns "$other"
+        theirs() { nsenter -t "$other" -n "$@"; }
+        ip link set near up; theirs ip link set "$far" up
+        ip addr add 192.168.77.1/24 dev near; theirs ip addr add 192.168.77.2/24 dev "$far"
+        cat > /run/time.py <<\END
+import socket, struct, time
+began = time.monotonic()
+def now():
+    return int((1930000000 + 2208988800 + time.monotonic() - began) * 2**32).to_bytes(8, "big")
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(("", 123))
+while True:
+    data, who = s.recvfrom(100)
+    t = now()
+    s.sendto(struct.pack("!BBbbII4s", 0x24, 1, 4, -20, 0, 0, b"TEST") + t + data[40:48] + t + now(), who)
+END
+        theirs python3 -I /run/time.py &
+        echo "192.168.77.2 pool.ntp.org" >> /etc/hosts
+        echo "cable: out"
+        i=0; until [ "$(date +%s)" -ge 1930000000 ] || [ "$i" -ge 60 ]; do i=$((i + 1)); sleep 1; done
+        sleep 1; echo "by the server:"; as pipeos clock
+        rc-service pipeosd stop >/dev/null 2>&1; echo "saved: $(cat /data/state/clock-set)"' "$img" "$t/clock.log" >/dev/null || true
+tr -d '\r' < "$t/clock.log" | grep -v '^\[' > "$t/clock"
+after() { grep -F -x -A "$2" "$1" "$t/clock" | tail -n +2; } # the N lines after this one
+sed '/^by hand:/q' "$t/clock" | grep -q '^pass$' && sed '/^by hand:/q' "$t/clock" | grep -q '^clock     2020-01-01 00:0. UTC, never set$' \
+    && sed '/^by hand:/q' "$t/clock" | grep -q '^clock     wrong: it is before this version' && r=ok || r=no
+[ "$r" = ok ] || show "$t/clock"
+row "a box that reaches no time server starts and is healthy, and a clock before its version was made is reported as wrong" "$r"
+after 'by hand:' 1 | grep -q '^clock     2030-03-17 17:4. UTC, last set 2030-03-17 17:46 UTC$' && grep -Eq '^own clock off by: -?[0-2]$' "$t/clock" \
+    && after 'too early:' 1 | grep -q '^pipeos: refused: that time is before' && r=ok || r=no
+[ "$r" = ok ] || show "$t/clock"
+row "pipeosd sets the clock and the machine's own when asked, and not to a time before its version was made" "$r"
+after 'by the server:' 1 | grep -q '^clock     2031-02-27 .*, last set 2031-02-27 ' && grep -q '^saved: 19300000' "$t/clock" && r=ok || r=no
+[ "$r" = ok ] || show "$t/clock"
+row "with a network, the clock is set from a time server by itself, and when that was is kept" "$r"
+
 unsq -q -n -d "$t/s" "$img" boot/initramfs-pipeos bin/busybox lib/ld-musl-x86_64.so.1 >/dev/null 2>&1 || true
 "$t/s/lib/ld-musl-x86_64.so.1" "$t/s/bin/busybox" cpio -t < "$t/s/boot/initramfs-pipeos" > "$t/startup.list" 2>/dev/null || true
 unsq -lln "$img" > "$t/entries" 2>/dev/null || true

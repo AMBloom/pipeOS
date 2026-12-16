@@ -6,6 +6,7 @@
 
 mod boot;
 mod caller;
+mod clock;
 mod hardware;
 mod health;
 mod jobs;
@@ -198,6 +199,8 @@ fn serve(settings: Settings) -> io::Result<()> {
         thread::spawn(move || {
             loop {
                 thread::sleep(settings.write_out_every);
+                // saves when a time server last set it
+                clock::look(&settings.state_dir);
                 if let Err(why) = write_out(&settings) {
                     eprintln!("pipeosd: working set: {why}");
                 }
@@ -328,8 +331,16 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
                 Err(e) => Response::Refused { reason: e.to_string() },
             }
         }
-        Request::WriteOut {} => match write_out(settings) {
-            Ok(()) => Response::WrittenOut {},
+        Request::WriteOut {} => {
+            clock::look(&settings.state_dir);
+            match write_out(settings) {
+                Ok(()) => Response::WrittenOut {},
+                Err(reason) => Response::Refused { reason },
+            }
+        }
+        Request::Clock {} => the_clock(settings),
+        Request::SetClock { seconds } => match clock::set(&settings.state_dir, *seconds) {
+            Ok(()) => the_clock(settings),
             Err(reason) => Response::Refused { reason },
         },
         Request::SetJob { job, script } => match with_jobs(job, settings, |data| jobs::set(data, job, script)) {
@@ -346,6 +357,11 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             verdict: health::verdict(health::checks(&places(settings)), settings.health_limit),
         },
     }
+}
+
+fn the_clock(settings: &Settings) -> Response {
+    let clock::Clock { now, last_set, wrong } = clock::look(&settings.state_dir);
+    Response::Clock { now, last_set, wrong }
 }
 
 /// Does `work` for a job, on a data volume that is mounted and whose other
