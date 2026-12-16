@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ scripts/door-stand-ins image/trial-keys/ image/tools.lock scripts/c-compiler scripts/fetch-packages
+# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ scripts/door-stand-ins scripts/next-version-list image/trial-keys/ image/tools.lock scripts/c-compiler scripts/fetch-packages
 #
 # An update, a version being tried, and going back, on a stand-in box: the
 # things a virtual machine cannot show cheaply, such as that no other
@@ -185,6 +185,25 @@ ask clock
 row "a clock that is behind the newest list accepted is reported as wrong" "$r"
 stop
 rm -f "$kept"
+
+# the list as the workflow makes it, each from the one before, and fetched
+mkdir "$t/published"
+next_list() { KEYS=image/trial-keys PIPEOS_RELEASE_KEY_ED25519=$ed PIPEOS_RELEASE_KEY_ML_DSA_87=$ml \
+    scripts/next-version-list "$bin/pipeos-sign" "$t/published" "$@" >/dev/null 2>&1; }
+look() { ask look "file://$t/published/version-list"; said="$said$(echo "$out" | tail -n 1)
+"; }
+pipeosd=$t/pipeosd-2027.03 on_slot a; said=
+next_list add 2027.04 "$t/image"; look
+next_list withdraw 2027.04; look
+next_list; cp "$t/unsigned" "$t/published/other"; cp "$t/unsigned.sig" "$t/published/other.sig"
+next_list add 2027.05 "$t/published/other" && added=yes || added=no
+stop
+today=$(day now)
+[ "$said" = "updates   2027.04 is newer, by the list of $today
+updates   none newer, by the list of $today
+" ] && [ "$added" = no ] && grep -q "^{\"format\":1,\"number\":3,\"signed\":\"$today\",\"stale-after\":\"$(day '+90 days')\",\"versions\":\\[\\]}\$" "$t/published/version-list" \
+    && r=ok || { r=no; echo "$said"; cat "$t/published/version-list"; }
+row "a release put on the published list is offered to a box that fetches it, one taken off is not, and one that is not well signed cannot be put on" "$r"
 unset pipeosd
 
 # the new version has started (#375): the copy says slot b is being tried,

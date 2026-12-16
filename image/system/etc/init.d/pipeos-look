@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+# Looks for a newer version list once a day (crates/pipeos/src/look.rs,
+# #456). It installs nothing.
+
+description="Looks once a day whether there is a newer version"
+
+# as in pipeos-name: root opens the console, and then it is pipeos
+command=/bin/su
+command_args="-s /bin/sh pipeos -c 'exec /usr/bin/pipeos look --daily'"
+no_new_privs=yes
+supervisor=supervise-daemon
+respawn_delay=60
+respawn_max=0
+error_log=/dev/console
+
+depend() {
+	need pipeos-net
+	after pipeosd pipeos-clock
+}

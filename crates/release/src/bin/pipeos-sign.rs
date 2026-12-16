@@ -15,6 +15,10 @@
 //! that both public keys in the directory KEYS signed, by the rules a box
 //! applies.
 //!
+//! `pipeos-sign next-list OUT [add VERSION IMAGE | withdraw VERSION] [from
+//! LIST]`: writes the version list that follows LIST, or the first one.
+//! Used by `scripts/next-version-list`, which checks and signs.
+//!
 //! PURPOSE is `image`, `version-list` or `add-on`.
 
 use std::fs::{self, File};
@@ -24,6 +28,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crypto::{Algorithm, SigningKey};
+use release::Version;
+use release::list::{Entry, VersionList};
 use release::signature::{self, Keys, Purpose, SignatureFile};
 
 fn main() -> ExitCode {
@@ -35,8 +41,12 @@ fn main() -> ExitCode {
         ["check", purpose, file, keys] => {
             purpose_named(purpose).and_then(|purpose| check(purpose, Path::new(file), Path::new(keys)))
         }
+        ["next-list", out, change @ .., "from", list] => next_list(Path::new(out), change, Some(Path::new(list))),
+        ["next-list", out, change @ ..] => next_list(Path::new(out), change, None),
         _ => {
-            eprintln!("usage: pipeos-sign keys DIRECTORY | sign PURPOSE FILE | check PURPOSE FILE KEYS");
+            eprintln!(
+                "usage: pipeos-sign keys DIRECTORY | sign PURPOSE FILE | check PURPOSE FILE KEYS | next-list OUT [add VERSION IMAGE | withdraw VERSION] [from LIST]"
+            );
             return ExitCode::from(2);
         }
     };
@@ -47,6 +57,35 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn next_list(out: &Path, change: &[&str], from: Option<&Path>) -> Result<(), String> {
+    let previous = match from {
+        Some(from) => {
+            let bytes = fs::read(from).map_err(|e| format!("{}: {e}", from.display()))?;
+            Some(VersionList::parse(&bytes).map_err(|e| e.to_string())?)
+        }
+        None => None,
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?;
+    let mut list = VersionList::following(previous.as_ref(), now.as_secs());
+    let version = |text: &str| text.parse::<Version>().map_err(|e| e.to_string());
+    match change {
+        [] => {}
+        ["add", name, image] => {
+            let (size, sha512) = measured(Path::new(image))?;
+            list.add(Entry {
+                version: version(name)?,
+                size,
+                sha512: signature::hex(&sha512),
+            })?;
+        }
+        ["withdraw", name] => list.withdraw(version(name)?)?,
+        _ => return Err("the change is add VERSION IMAGE, or withdraw VERSION".into()),
+    }
+    fs::write(out, list.write()?).map_err(|e| format!("{}: {e}", out.display()))
 }
 
 fn purpose_named(name: &str) -> Result<Purpose, String> {

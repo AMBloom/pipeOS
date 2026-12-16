@@ -1,0 +1,74 @@
+name: version-list
+
+# Signs the next version list and puts it on the branch `version-list`,
+# where boxes fetch it (docs/releases.md, #456). Run on the 1st of each
+# month, or by hand to put a release on the list or take one off.
+#
+# GitHub starts scheduled and by-hand workflows only from the default
+# branch, so a small file on `main` starts this one, and this is where it
+# is changed.
+on:
+  workflow_call:
+    inputs:
+      add:
+        description: A version to put on the list, such as 2027.03
+        type: string
+        default: ""
+      withdraw:
+        description: A version to take off it
+        type: string
+        default: ""
+
+concurrency:
+  group: version-list
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    env:
+      ADD: ${{ inputs.add }}
+      WITHDRAW: ${{ inputs.withdraw }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: next
+          fetch-depth: 0
+      - run: cargo build --locked --release -p release --bin pipeos-sign
+      - name: The list in use
+        run: |
+          mkdir "$RUNNER_TEMP/list"
+          if git rev-parse -q --verify origin/version-list; then
+            git show origin/version-list:version-list > "$RUNNER_TEMP/list/version-list"
+            git show origin/version-list:version-list.sig > "$RUNNER_TEMP/list/version-list.sig"
+          fi
+      - name: The release to add
+        if: inputs.add != ''
+        run: gh release download "v$ADD" --dir "$RUNNER_TEMP/image" --pattern 'pipeos-*.squashfs*'
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Sign the next list
+        run: |
+          [ -z "$ADD" ] || [ -z "$WITHDRAW" ] || { echo "add or withdraw, one at a time"; exit 1; }
+          if [ -n "$ADD" ]; then set -- add "$ADD" "$RUNNER_TEMP/image/pipeos-$ADD.squashfs"
+          elif [ -n "$WITHDRAW" ]; then set -- withdraw "$WITHDRAW"
+          else set --; fi
+          scripts/next-version-list target/release/pipeos-sign "$RUNNER_TEMP/list" "$@"
+        env:
+          PIPEOS_RELEASE_KEY_ED25519: ${{ secrets.PIPEOS_RELEASE_KEY_ED25519 }}
+          PIPEOS_RELEASE_KEY_ML_DSA_87: ${{ secrets.PIPEOS_RELEASE_KEY_ML_DSA_87 }}
+      # the branch holds these two files and nothing else, and each list is a
+      # commit, so every list there has been can be seen
+      - name: Put it where boxes fetch it
+        run: |
+          git config user.name "pipeOS release"
+          git config user.email "release@invalid"
+          if git rev-parse -q --verify origin/version-list; then git checkout -q -B version-list origin/version-list
+          else git checkout -q --orphan version-list; git rm -rfq .; fi
+          cp "$RUNNER_TEMP/list/version-list" "$RUNNER_TEMP/list/version-list.sig" .
+          git add version-list version-list.sig
+          git commit -q -m "version list signed $(date -u +%Y-%m-%d)"
+          git push -q origin version-list

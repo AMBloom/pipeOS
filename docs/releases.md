@@ -319,8 +319,18 @@ Whether the list is genuine is the signature's business, checked first.
 A box keeps the newest list it has accepted, with its number, beside the
 saved state and not in it (`crates/pipeosd/src/offers.rs`): going back to an
 earlier version does not take it back. `pipeos updates LIST` gives the box a
-list, and `pipeos updates` says whether there is a newer version. Fetching the
-list, and signing it again each month, are not built yet.
+list, and `pipeos updates` says whether there is a newer version.
+
+**Where it is.** On the branch `version-list`, as the files `version-list` and
+`version-list.sig`. Each list is a commit, so every one there has been can be
+seen. A box fetches the two files once a day (`pipeos look --daily`, with the
+image's `curl`) and installs nothing.
+
+**How it is made.** `.github/workflows/version-list.yml` signs the next one
+with `scripts/next-version-list`: on the 1st of each month with the same
+versions, or by hand with one added or withdrawn. A release is not offered to
+any box until it is added. GitHub starts such workflows only from the default
+branch, so a small file on `main` starts it.
 
 ## What is kept for each release
 

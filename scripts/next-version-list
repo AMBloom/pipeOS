@@ -1,0 +1,31 @@
+#!/bin/sh
+# Make and sign the next version list (docs/releases.md, "The version list").
+#
+#   scripts/next-version-list SIGN DIR [add VERSION IMAGE | withdraw VERSION]
+#
+# SIGN is the pipeos-sign program. DIR holds the list in use, version-list
+# and version-list.sig, or nothing if there has never been one. They are
+# replaced by the next: the same versions, the next number, today's date and
+# 90 more days. `add` puts a release on it, and IMAGE must have its
+# signature file beside it; `withdraw` takes one off.
+#
+# Both the list in use and an image that is added are checked against this
+# repository's release keys first: what goes on the list is what boxes are
+# offered. KEYS names other public keys, for scripts/check-update. The two
+# secrets are in PIPEOS_RELEASE_KEY_ED25519 and PIPEOS_RELEASE_KEY_ML_DSA_87.
+set -eu
+[ $# -ge 2 ] || { echo "usage: scripts/next-version-list SIGN DIR [add VERSION IMAGE | withdraw VERSION]" >&2; exit 2; }
+sign=$1 list=$2/version-list; shift 2
+keys=${KEYS:-$(cd "$(dirname "$0")/.." && pwd)/image/system/etc/pipeos/release-keys}
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+if [ -e "$list" ]; then
+    "$sign" check version-list "$list" "$keys"
+    set -- "$@" from "$list"
+fi
+[ "${1:-}" != add ] || "$sign" check image "$3" "$keys"
+"$sign" next-list "$t/version-list" "$@"
+"$sign" sign version-list "$t/version-list"
+"$sign" check version-list "$t/version-list" "$keys"
+mv "$t/version-list" "$t/version-list.sig" "$(dirname "$list")/"
+cat "$list"
