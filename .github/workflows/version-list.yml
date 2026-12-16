@@ -5,10 +5,11 @@ name: version-list
 # month, or by hand to put a release on the list or take one off.
 #
 # GitHub starts scheduled and by-hand workflows only from the default
-# branch, so a small file on `main` starts this one, and this is where it
-# is changed.
+# branch, which is `next`: were that to change, this would stop.
 on:
-  workflow_call:
+  schedule:
+    - cron: "17 6 1 * *"
+  workflow_dispatch:
     inputs:
       add:
         description: A version to put on the list, such as 2027.03

@@ -330,7 +330,7 @@ image's `curl`) and installs nothing.
 with `scripts/next-version-list`: on the 1st of each month with the same
 versions, or by hand with one added or withdrawn. A release is not offered to
 any box until it is added. GitHub starts such workflows only from the default
-branch, so a small file on `main` starts it.
+branch, which is `next`.
 
 ## What is kept for each release
 

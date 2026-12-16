@@ -7,8 +7,6 @@ name: ci-next
 # A pull request runs the checks its change can reach (scripts/ci.sh). A
 # merge runs every check: that is what catches a check that was skipped and
 # should not have been, and two changes that each passed and break together.
-# It is on each merge and not nightly because a scheduled workflow runs only
-# from the default branch, which is `main`.
 #
 # The run is shared between two builders, side by side: one has
 # scripts/check-start, which starts virtual machines and takes longer than
