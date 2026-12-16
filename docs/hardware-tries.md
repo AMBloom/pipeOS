@@ -7,7 +7,7 @@ writes nothing to the box's internal drive. Results go into
 
 ## The first try: does a box start from the stick, and can GRUB save its file
 
-About 20 minutes. You need one M920q with a monitor and keyboard, a USB
+About 25 minutes. You need one M920q with a monitor and keyboard, a USB
 stick of 8 GB or more that may be erased, and for step 5 a second stick.
 
 ### Make the sticks' contents (on the workstation, about two minutes)
@@ -18,8 +18,10 @@ export TMPDIR=$PWD/target/tmp
 scripts/build-trial target/trial
 image=target/trial/pipeos-$(cat target/trial/VERSION).squashfs
 scripts/make-broken-image $image target/trial/broken.squashfs
+scripts/make-broken-image --frozen $image target/trial/frozen.squashfs
 scripts/make-stick --other $image --try b $image target/trial/try-healthy.stick
 scripts/make-stick --other target/trial/broken.squashfs --try b $image target/trial/try-broken.stick
+scripts/make-stick --other target/trial/frozen.squashfs --try b $image target/trial/try-frozen.stick
 ```
 
 Each `make-stick` prints the stick's ID. The files are 6 GB long and mostly
@@ -52,6 +54,12 @@ sudo dd if=target/trial/try-healthy.stick of=/dev/sdX bs=4M conv=sparse status=p
    `Kernel panic`, then about ten seconds, then the box restarts by itself
    and comes up on `slot a`. Write down: did it restart by itself, and how
    long it took.
+   **Does a freeze restart the box.** The same with `try-frozen.stick`.
+   Expect `slot b`, a line `pipeos-startup: watchdog: <name>, active, 40
+   seconds`, and then nothing more to happen until, about 40 seconds later,
+   the box restarts by itself and comes up on `slot a`. Write down the
+   watchdog's name, and whether it restarted. If the line says `this machine
+   has none`, that is the finding (#529).
 4. **Firmware settings**, while you are there (F1 at power on): Secure Boot
    on or off; "After Power Loss"; whether a "boot once" choice exists; the
    firmware version; Security Chip (TPM) on, and which kind.

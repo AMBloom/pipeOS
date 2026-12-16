@@ -269,8 +269,10 @@ behind when it loses power in the middle of a write is on the hardware list
 Getting back needs a restart, and three things provide one:
 
 - The kernel restarts the box on a panic.
-- The hardware watchdog is started as early as the start-up image allows, and
-  is fed only while the box is healthy.
+- The hardware watchdog is started by the start-up image before it looks for
+  the disk, and waits three minutes. From then on only `pipeosd` holds it
+  off, every few seconds, and only while it answers at its own door (#529). A
+  wrong health verdict is not what stops it: that has its own restart.
 - The health check has a deadline; missing it is a fail.
 
 One try per update. A version that fails once is not tried again
@@ -469,13 +471,16 @@ Still to be tried in a VM:
 - [ ] How much memory the running system takes compared with today's.
 - [ ] The second copy of the settings on the data volume, and the repair
       when the two disagree.
-- [ ] A hang, as opposed to a panic: the watchdog path.
+- [x] A hang, as opposed to a panic: the watchdog restarts the box, and a
+      version that hangs while it is tried is followed by the old one
+      (`scripts/check-start`, #529).
 - [ ] The whole of an update, steps 1 to 8, with real images (Milestone A).
 
 To be measured on an M920q (#404; needs Sam's hands; the steps are in
 `docs/hardware-tries.md`):
 
 - [ ] That the firmware lets GRUB write to the stick at all.
+- [ ] Which watchdog it has, and that a hang restarts it.
 - [ ] That a hang before the watchdog starts ends in a restart.
 - [ ] That a kernel panic restarts the box.
 - [ ] What a power cut leaves behind during a slot write and during a write
@@ -507,7 +512,7 @@ stick.
 | `pipeos-flash` (overwrites the only boot partition in place) | drop: replaced by the slot write. Its checks on what it may write to are the reference for the installer's |
 | `pipeos-selfupdate` (hourly, fetches `releases/latest`) | drop: replaced by the ask-first update and the version list (#376, #382) |
 | `scripts/70-flash.sh`, `fleet/flash-box.sh` | drop: the bootable installer replaces them |
-| `watchdog` init script | carry, started earlier |
+| `watchdog` init script | replaced by `image/startup/init` and `crates/pipeosd/src/watchdog.rs` (#529) |
 | `pipeos-selfcheck` (always reports success, no time limit) | rebuild as the health verdict (#394) |
 | `scripts/60-run-vm.sh`, `61-run-vm-usb.sh` | carry, for the VM tests |
 

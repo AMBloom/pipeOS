@@ -8,7 +8,7 @@
 description="pipeosd: does the few things that need root, on request, from a fixed list"
 
 command=/usr/sbin/pipeosd
-command_args="--allow-uid $(id -u pipeos)"
+command_args="--allow-uid $(id -u pipeos) --watchdog /dev/watchdog"
 command_background=yes
 pidfile=/run/pipeos/pipeosd.pid
 error_log=/dev/console

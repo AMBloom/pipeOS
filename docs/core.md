@@ -60,7 +60,7 @@ Built in, and off until the owner turns it on:
 | `pipeos-vault` | core, carry and change | Sealed to the TPM, not to values read from the hardware (#439). |
 | `pipeos-nas` | core, carry | The storage share; runs when the share is on. |
 | `pipeos-workspace` | core, carry | Mounts the data volume. |
-| `watchdog` | core, change | Fed only while the box is healthy, so a hang leads to a restart (#375). |
+| `watchdog` | core, change | The machine's own timer. The start-up image starts it, and `pipeosd` holds it off only while it answers at its door, so a freeze ends in a restart within three minutes (#529). |
 | `pipeos-selfcheck` | replaced | By the health check, which ends in a verdict within a time limit. |
 | scheduler (today a cron tick) | core, rebuild | Runs jobs; records history. |
 | notices, review | core, new | |

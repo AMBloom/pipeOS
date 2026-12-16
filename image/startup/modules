@@ -3,6 +3,14 @@
 # needs is added by the build. Everything else is loaded later, from the
 # system image.
 
+# the watchdog, first: whatever freezes after it is restarted (#529).
+# Intel's, which the M920q's chipset has, is reached through i2c-i801; or
+# the firmware describes one (wdat). The last is a virtual machine's
+i2c-i801
+iTCO_wdt
+wdat_wdt
+i6300esb
+
 # a USB stick: the host controller, the stick, and the disk it presents
 xhci-pci
 usb-storage

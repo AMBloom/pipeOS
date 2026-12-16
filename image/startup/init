@@ -9,6 +9,9 @@
 #                    (its GPT PARTUUID)
 #   pipeos.slot=a|b  the slot to start: partition 2 or 3 of that same disk
 #   pipeos.wait=N    seconds to wait for the disk to appear (default 30)
+#   pipeos.watchdog=N
+#                    seconds without a sign of life before the machine
+#                    restarts itself (default 180)
 #
 # A partition is never chosen by its name or its label: a second stick with
 # the same names is not this box's (#455).
@@ -44,14 +47,36 @@ while read -r module _; do
 done < /modules
 
 disk='' slot='' wait=30
+# from here to pipeosd answering, on the slowest stick, takes well under this
+watchdog=180
 # shellcheck disable=SC2013  # the command line is words
 for word in $(cat /proc/cmdline); do
     case $word in
         pipeos.disk=*) disk=$(echo "${word#*=}" | tr 'A-F' 'a-f') ;;
         pipeos.slot=*) slot=${word#*=} ;;
         pipeos.wait=*) wait=${word#*=} ;;
+        pipeos.watchdog=*) watchdog=${word#*=} ;;
     esac
 done
+
+# The machine's watchdog, before anything that could freeze (#529). It is
+# started and then left alone: busybox's program would go on holding it off
+# whatever became of the box, so it is killed at once, in the one way that
+# does not stop the timer. pipeosd holds it off from when it answers.
+if [ -c /dev/watchdog ]; then
+    watchdog -F -T "$watchdog" /dev/watchdog &
+    i=0
+    until [ "$(cd /sys/class/watchdog/watchdog0 && cat state timeout)" = "active
+$watchdog" ] || [ "$i" -ge 50 ]; do
+        usleep 20000
+        i=$((i + 1))
+    done
+    usleep 20000
+    kill -KILL $!
+    say "watchdog: $(cat /sys/class/watchdog/watchdog0/identity), $(cat /sys/class/watchdog/watchdog0/state), $(cat /sys/class/watchdog/watchdog0/timeout) seconds"
+else
+    say "watchdog: this machine has none"
+fi
 [ -n "$disk" ] || fail "the command line names no disk (pipeos.disk=)"
 case $slot in
     a) number=2 ;;
