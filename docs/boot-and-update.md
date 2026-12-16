@@ -218,9 +218,12 @@ the list itself says how new it is.
   never takes the date to be earlier than its running image's build date, or
   than the signing date of the newest list it has accepted, and a list is
   judged stale against that. A clock that is ahead makes a list stale early,
-  which is the safe side. *Not settled:* whether a box whose clock is behind
-  still refuses a list signed on a day it has not reached, as
-  `docs/releases.md` says today (#456).
+  which is the safe side.
+- **A box whose clock is behind refuses a list signed on a day it has not
+  reached** (Sam, 2026-12-15; `docs/releases.md`). So a slow clock must be
+  noticed and easy to put right: the box sets its clock from a public time
+  server (#525), and the Updates page says when the clock is the reason and
+  lets an Owner set it from their own device (#376).
 
 ### An update, step by step
 
