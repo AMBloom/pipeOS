@@ -40,7 +40,7 @@ request, and the reason is what gets reviewed.
 
 `libc` is now also required by `cc` and `jobserver`, at build time.
 
-Not here yet, and expected: the TLS library (issue #446), which uses aws-lc
+Not here yet, and expected: the TLS library (issues #359 and #361), which uses aws-lc
 through `aws-lc-rs`.
 
 ## The one module

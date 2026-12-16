@@ -314,6 +314,17 @@ Which releases a box may be offered (`docs/boot-and-update.md` section 5,
 
 Whether the list is genuine is the signature's business, checked first.
 
+## At each release
+
+Looked at by a person before a release is published, with the outcome
+written in the release's notes (#381):
+
+- The choice of cryptography library: whether a Rust implementation of
+  ML-KEM and ML-DSA has had an independent review since (`docs/core.md`
+  section 9).
+- The owner manual, read against the product, so that it describes nothing
+  that is gone (#422).
+
 ## Not yet
 
 - Marking a slot good: that is the running system's, after its health check

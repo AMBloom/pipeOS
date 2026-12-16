@@ -3,7 +3,8 @@
 This branch is the next version of pipeOS. It shares no history with `main`,
 which holds the frozen version that boxes in use run. `README.md` has the
 layout; `docs/core.md`, `docs/cluster.md` and `docs/boot-and-update.md` are
-the designs. Work is tracked in the `next` milestone.
+the designs. Work is tracked in two milestones, `W27 single box` (built first)
+and `W27 cluster`. An issue has the form in `.github/ISSUE_TEMPLATE/work.md`.
 
 ## Nothing here may reach a box running the current version
 

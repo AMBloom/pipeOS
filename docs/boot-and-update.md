@@ -211,9 +211,16 @@ the list itself says how new it is.
   list is not used to offer an update, and the Updates page and the health
   check say the list is out of date.
 - So the list is signed again at least every 90 days, even when there is no
-  release. *Not settled:* how that happens without someone having to
-  remember, and what a box does when its clock is wrong or it has no clock
-  source (#456).
+  release. A scheduled workflow does it on the 1st of each month: the same
+  versions, the next number, new dates. A failed run shows as a failed run
+  (Sam, 2026-12-12).
+- **A box whose clock cannot be trusted uses a floor** (Sam, 2026-12-12). It
+  never takes the date to be earlier than its running image's build date, or
+  than the signing date of the newest list it has accepted, and a list is
+  judged stale against that. A clock that is ahead makes a list stale early,
+  which is the safe side. *Not settled:* whether a box whose clock is behind
+  still refuses a list signed on a day it has not reached, as
+  `docs/releases.md` says today (#456).
 
 ### An update, step by step
 
@@ -536,7 +543,7 @@ Sam, by answering questions.
    restore, and converting at the lab before the visit.
 3. **Every box gets its own new stick** (#384). At a site with several
    boxes, none is installed over the network during the move.
-4. **Add-ons update with the system** (#399, `docs/core.md` section 8). An
+4. **Add-ons update with the system** (#444, `docs/core.md` section 8). An
    update swaps the add-on bundles with the slot and keeps the previous
    bundles until the next update, so a go-back restores both without a
    download. *Still to design:* where the two sets of bundles sit on the data
