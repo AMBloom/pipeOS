@@ -314,6 +314,18 @@ Which releases a box may be offered (`docs/boot-and-update.md` section 5,
 
 Whether the list is genuine is the signature's business, checked first.
 
+## What is kept for each release
+
+Decided by Sam on 2026-12-15 (#501); not built yet.
+
+- **The locked Alpine packages**, so that an old tag still builds after
+  Alpine has removed them. `scripts/fetch-packages` falls back to our copies.
+- **The sources of the packages in the image**, because whoever hands out a
+  GPL program has to be able to supply its source for years after.
+
+Both are files on the release itself, which is a pre-release on GitHub. A
+release that lacks the source of a package in its image is not published.
+
 ## At each release
 
 Looked at by a person before a release is published, with the outcome

@@ -28,8 +28,8 @@ research and the file's own description, not on a full read of every file.
 | 3 | Storage share | Inputs read from the office's server, read-only; approved results on the box's own share (#393) | carry |
 | 4 | Users, roles and sign-in | Owner, Reviewer, Viewer; two Owners at most per box; a recovery code (#391) | rebuild |
 | 5 | Secrets vault | Secrets for jobs, kept encrypted; the key is sealed to the machine's TPM (#439) | carry, change how it is sealed |
-| 6 | Usage and spending caps | What the assistant has cost, and a cap that never stops a script job | carry |
-| 7 | Files browser | Look at what is on the box from the dashboard | carry |
+| 6 | Usage and spending caps | What the assistant has cost, and a cap for the month and the day that never stops a script job | carry |
+| 7 | Files browser | Work with the files on the box from the dashboard, with a bin for what is deleted (#521) | rebuild |
 | 8 | Backup | To a USB drive, a folder on the office's server, or a second disk (#243) | carry, re-scoped |
 | 9 | Updates | Ask first; whole versions; two slots; return by itself; go back (#376, #377) | rebuild |
 | 10 | Health check | One verdict, with reasons (#394) | rebuild |
@@ -334,6 +334,40 @@ Sam, by answering questions.
       rewrite.
     - One M920q has its firmware settings and TPM checked now; the other
       three are checked when the first image exists (#404).
+
+### Decided on 2026-12-15
+
+Sam, by answering questions.
+
+1. **One recovery code.** It restores an Owner's access (#391), opens the
+   vault on a replacement machine (#439) and opens an encrypted backup
+   (#243). Where this document says recovery phrase, it is this code. Each
+   use is recorded and shown to every Owner. An Owner can make a new one,
+   which ends the old; a backup made before that still opens with the code it
+   was made under.
+2. **What a power cut may lose** (#520): up to an hour of logs, usage figures
+   and job history. Results, approvals and settings go straight to the
+   stick, and so does when each job last started, so that a job is not run
+   twice.
+3. **Secrets are never shown again** once saved (#521).
+4. **The Files page does everything**: look, download, upload, change and
+   delete, for Owners and Reviewers. A Viewer sees and downloads published
+   results only. What is deleted stays in a bin for 30 days, and is emptied
+   early, oldest first, if space runs short (#521).
+5. **Two spending limits**, one for each month and one for each day (#519).
+6. **What the assistant may reach on the internet is not limited** (#387).
+   So it is given only the files of the job it is building, never a secret's
+   value, and the page of what leaves the box says what a tricked assistant
+   could do (#397).
+7. **A new box sends two things**: is there a newer version, and what time
+   is it (#397, #525).
+8. **A failed backup changes the first screen at once** (#243, #394). Jobs
+   keep running, and it does not decide whether an update is kept.
+9. **Pilots wait for the whole single-box milestone** (#159), not for a
+   smaller first version. Sam makes the sticks and brings them, there and to
+   today's boxes (#384).
+10. **Packages and sources are kept for every release** (#501;
+    `docs/releases.md`).
 
 ## 9. Cryptography: post-quantum from the first release
 
