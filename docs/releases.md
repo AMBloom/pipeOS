@@ -315,6 +315,29 @@ Which releases a box may be offered (`docs/boot-and-update.md` section 5,
 
 Whether the list is genuine is the signature's business, checked first.
 
+## What is kept for each release
+
+Decided by Sam on 2026-12-15 (#501); not built yet.
+
+- **The locked Alpine packages**, so that an old tag still builds after
+  Alpine has removed them. `scripts/fetch-packages` falls back to our copies.
+- **The sources of the packages in the image**, because whoever hands out a
+  GPL program has to be able to supply its source for years after.
+
+Both are files on the release itself, which is a pre-release on GitHub. A
+release that lacks the source of a package in its image is not published.
+
+## At each release
+
+Looked at by a person before a release is published, with the outcome
+written in the release's notes (#381):
+
+- The choice of cryptography library: whether a Rust implementation of
+  ML-KEM and ML-DSA has had an independent review since (`docs/core.md`
+  section 9).
+- The owner manual, read against the product, so that it describes nothing
+  that is gone (#422).
+
 ## Not yet
 
 - Marking a slot good: that is the running system's, after its health check

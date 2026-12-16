@@ -31,7 +31,8 @@ update from that branch's releases.
   `docs/libraries.md` says why each is allowed. A build fetches no library.
 - `scripts/check-*` are the tests CI runs; `sh scripts/ci.sh` runs the ones
   a change can reach, and `sh scripts/ci.sh --all` every one.
-- The work is tracked in the `next` milestone of this repository's issues.
+- The work is tracked in two milestones of this repository's issues: `W27
+  single box`, which is built first, and `W27 cluster`.
 
 ## Licence
 

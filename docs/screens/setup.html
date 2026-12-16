@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set up this box</title>
+<link rel="stylesheet" href="box.css">
+</head>
+<body>
+<main class="setup">
+<div data-state="name">
+<header class="bar"><p>Step 1 of 6</p></header>
+<div class="column">
+<section class="hero"><svg class="i big" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18v8H3zM6.500 12h.01M11 12h7"/></svg>
+<h1 class="t">Name this box</h1>
+<p class="quiet">People reach it by this name on your network.</p></section>
+<section class="group">
+<ul class="list">
+<li><label class="entry"><span>Name</span><input type="text" value="front-office" autocapitalize="none" spellcheck="false"></label></li>
+</ul>
+<p class="hint">Small letters, numbers and dashes. The address will be front-office.local</p>
+</section>
+<div class="go"><button class="btn main pill" data-go="you">Continue</button></div>
+<div class="dots" aria-hidden="true"><i class="now"></i><i></i><i></i><i></i><i></i><i></i></div>
+</div>
+</div>
+<div data-state="you">
+<header class="bar"><button class="btn flat" data-go="name" aria-label="Back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><p>Step 2 of 6</p></header>
+<div class="column">
+<section class="hero"><svg class="i big" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 20.500c.5-4 3.500-5.500 8-5.500s7.500 1.500 8 5.500"/></svg>
+<h1 class="t">Make your sign-in</h1>
+<p class="quiet">You are this box’s Owner. Add a second Owner later, so it does not depend on one person.</p></section>
+<section class="group">
+<ul class="list">
+<li><label class="entry"><span>Your name</span><input type="text" autocomplete="name"></label></li>
+<li><label class="entry"><span>Password</span><input type="password" autocomplete="new-password"></label></li>
+</ul>
+<p class="hint">12 characters or more. Four ordinary words work well.</p>
+</section>
+<div class="go"><button class="btn main pill" data-go="code">Continue</button></div>
+<div class="dots" aria-hidden="true"><i></i><i class="now"></i><i></i><i></i><i></i><i></i></div>
+</div>
+</div>
+<div data-state="code">
+<header class="bar"><button class="btn flat" data-go="you" aria-label="Back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><p>Step 3 of 6</p></header>
+<div class="column">
+<section class="hero"><svg class="i big" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 11a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9zM11.300 12.200L20 3.500M16 7.500l3 3"/></svg>
+<h1 class="t">Keep this code</h1>
+<p class="quiet">The only way in if every Owner forgets their password, or if this box is replaced. Nobody else has it, including us.</p></section>
+<p class="list code">harbor-40 violet-17<br>anchor-62 maple-08</p>
+<ul class="list"><li><label class="row"><input type="checkbox" id="have"><span class="text"><b>I have written it on paper</b><small>It is not shown again. Keep it away from the box.</small></span></label></li></ul>
+<div class="go"><button class="btn main pill" data-go="backup" disabled id="next">Continue</button></div>
+<div class="dots" aria-hidden="true"><i></i><i></i><i class="now"></i><i></i><i></i><i></i></div>
+</div>
+</div>
+<div data-state="backup">
+<header class="bar"><button class="btn flat" data-go="code" aria-label="Back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><p>Step 4 of 6</p></header>
+<div class="column">
+<section class="hero"><svg class="i big" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14l2.500-9h11l2.500 9v5H4zM4 14h16M16.500 16.500h.01"/></svg>
+<h1 class="t">Where should backups go?</h1>
+<p class="quiet">The box runs from one USB stick. If it breaks, the backup brings your work back.</p></section>
+<section class="group">
+<ul class="list">
+<li><label class="row"><input type="radio" name="b" checked><span class="text"><b>The USB drive plugged in now</b><small>SanDisk, 256 GB, empty</small></span></label></li>
+<li><label class="row"><input type="radio" name="b"><span class="text"><b>A folder on your office’s server</b><small>Needs its address and a password</small></span></label></li>
+<li><label class="row"><input type="radio" name="b"><span class="text"><b>A second disk in this box</b><small>None found</small></span></label></li>
+</ul>
+</section>
+<div class="go"><button class="btn main pill" data-go="notices">Make the first backup</button></div>
+<div class="dots" aria-hidden="true"><i></i><i></i><i></i><i class="now"></i><i></i><i></i></div>
+</div>
+</div>
+<div data-state="notices">
+<header class="bar"><button class="btn flat" data-go="backup" aria-label="Back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><p>Step 5 of 6</p></header>
+<div class="column">
+<section class="hero"><svg class="i big" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.500 2h-15zM10 21h4"/></svg>
+<h1 class="t">When an update is ready</h1>
+<p class="quiet">The box never installs one by itself. How should it tell you?</p></section>
+<section class="group">
+<ul class="list">
+<li><label class="row"><input type="radio" name="t" checked><span class="text"><b>Show it on the first screen</b><small>Nothing is sent anywhere</small></span></label></li>
+<li><label class="row"><input type="radio" name="t"><span class="text"><b>Also send me a pipe message</b><small>Needs a pipe account</small></span></label></li>
+</ul>
+</section>
+<div class="go"><button class="btn main pill" data-go="finish">Continue</button></div>
+<div class="dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i class="now"></i><i></i></div>
+</div>
+</div>
+<div data-state="finish">
+<header class="bar"><p>Step 6 of 6</p></header>
+<div class="column">
+<section class="hero"><svg class="machine" viewBox="0 0 152 104" aria-hidden="true"><rect x="8" y="22" width="128" height="62" rx="11" fill="#17181c"/><rect x="8" y="16" width="128" height="62" rx="11" fill="#45474f"/><rect x="8" y="16" width="128" height="62" rx="11" fill="none" stroke="#fff" stroke-opacity=".13" stroke-width="2"/><g fill="#2b2c32"><rect x="56" y="30" width="66" height="5" rx="2.5"/><rect x="56" y="40" width="66" height="5" rx="2.5"/><rect x="56" y="50" width="66" height="5" rx="2.5"/><rect x="56" y="62" width="14" height="6" rx="1.5"/><rect x="75" y="62" width="14" height="6" rx="1.5"/></g><circle cx="32" cy="47" r="12" fill="#2b2c32"/><circle cx="32" cy="47" r="7" fill="none" stroke="#57e389" stroke-width="3"/><circle cx="130" cy="80" r="20" fill="#26a269" stroke="var(--window)" stroke-width="4"/><g transform="translate(116.800 66.800) scale(1.1)"><path d="M5 12.500l4.500 4.500L19 7" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g></svg>
+<h1 class="t">front-office is ready</h1>
+<p class="quiet">Health check passed. First backup made at 10:42.</p></section>
+<section class="group">
+<ul class="list">
+<li><div class="row"><svg class="i ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7"/></svg><span class="text"><b>It runs your office’s routine jobs</b><small>Each result waits until a person approves it</small></span></div></li>
+<li><div class="row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span class="text"><b>It never changes files on your server</b><small>Or publishes unapproved results, unless you trust that job</small></span></div></li>
+<li><div class="row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c-5 5-5 13 0 18M12 3c5 5 5 13 0 18"/></svg><span class="text"><b>It asks two things: the time, and for a newer version</b><small>Nothing else leaves it until you turn something on</small></span></div></li>
+</ul>
+</section>
+<div class="go"><a class="btn main pill" href="index.html#quiet">Open the first screen</a></div>
+<div class="dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i class="now"></i></div>
+</div>
+</div>
+<div data-state="tpm">
+<header class="bar"><p>Setup</p></header>
+<div class="column">
+<section class="hero"><svg class="i big" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6zM9.500 9.500h5v5h-5zM9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/></svg>
+<h1 class="t">The security chip is off</h1>
+<p class="quiet">Setup needs it. It locks your passwords to this machine.</p></section>
+<section class="group">
+<h2>Turn it on</h2>
+<ol class="list">
+<li><div class="row"><span class="num">1</span><span class="text">Connect a screen and a keyboard to the box</span></div></li>
+<li><div class="row"><span class="num">2</span><span class="text">Restart it and press F1 until a menu opens</span></div></li>
+<li><div class="row"><span class="num">3</span><span class="text">Open Security, then Security Chip, and choose Enabled</span></div></li>
+<li><div class="row"><span class="num">4</span><span class="text">Press F10 to save. Setup continues here</span></div></li>
+</ol>
+</section>
+<div class="go"><button class="btn main pill" data-go="name">Check again</button></div>
+</div>
+</div>
+</main>
+<div class="preview" role="navigation" aria-label="Preview"><a href="index.html">First screen</a><a href="updates.html">Updates</a><a href="setup.html" aria-current="true">Setup</a><span>Show:</span><a href="#name">1</a><a href="#you">2</a><a href="#code">3</a><a href="#backup">4</a><a href="#notices">5</a><a href="#finish">6</a><a href="#tpm">Chip is off</a></div>
+<script src="preview.js"></script>
+<script>document.getElementById('have').onchange = e => { document.getElementById('next').disabled = !e.target.checked; };</script>
+</body>
+</html>
