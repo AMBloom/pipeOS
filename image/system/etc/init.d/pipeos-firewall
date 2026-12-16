@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+# Closes the box to everything but the local network, before it is on any
+# network (/etc/pipeos/firewall.nft, #528). pipeos-net needs this: if the
+# rules cannot be loaded the box stays off the network, and the rest of it
+# starts as usual.
+
+description="Lets in the local network, and only to the services that are on"
+
+start() {
+	ebegin "Closing the box to all but the local network"
+	# IPv4 only, as today's boxes: no address the internet could route to
+	for where in all default; do
+		echo 1 > /proc/sys/net/ipv6/conf/$where/disable_ipv6 || { eend 1; return 1; }
+	done
+	nft -f /etc/pipeos/firewall.nft
+	eend $?
+}
+
+# There is no stop: a box on a network is never without its rules.
