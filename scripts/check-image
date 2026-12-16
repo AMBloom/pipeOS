@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: Cargo.toml Cargo.lock vendor/ rust-toolchain.toml .cargo/ image/ scripts/build-trial scripts/build-release scripts/assemble-image scripts/make-boot-partition scripts/fetch-packages scripts/c-compiler scripts/as-root .gitignore LICENSE NOTICE
+# inputs: Cargo.toml Cargo.lock vendor/ rust-toolchain.toml .cargo/ image/ scripts/build-trial scripts/build-release scripts/assemble-image scripts/make-boot-partition scripts/fetch-packages scripts/c-compiler scripts/as-root scripts/sign-release .gitignore LICENSE NOTICE
 # (Not crates/: a change to the programs alone is not run through this
 # check until it is merged, when every check runs. scripts/ci.sh.)
 #
@@ -129,16 +129,14 @@ grep -qx 'pipeos-assistant:x:801:801:the assistant:/var/empty:/sbin/nologin' "$t
     && grep -qx 'pipeos-assistant:!::0:::::' "$t/x/etc/shadow" && [ "$(grep -c ':801:' "$t/x/etc/passwd")" = 1 ] && r=ok || r=no
 row "it has a user for the assistant, number 801, with no password and no shell, who is not the one pipeosd answers" "$r"
 
-# both release keys are in it (#360): the image, signed with the secrets
-# those keys belong to, checks against the keys it carries itself, and
-# signed with any other secret does not. This is the release workflow's own
-# last step (docs/releases.md), with the trial's keys.
-unsq -q -n -d "$t/k" "$img" etc/pipeos/release-keys >/dev/null 2>&1 || true
-cp "$img" "$t/signed.img"
-sign() { PIPEOS_RELEASE_KEY_ED25519=$1 PIPEOS_RELEASE_KEY_ML_DSA_87=$2 "$a/pipeos-sign" sign image "$t/signed.img"; }
-checks() { "$a/pipeos-sign" check image "$t/signed.img" "$t/k/etc/pipeos/release-keys" 2>"$t/sign.log"; }
+# both release keys are in it (#360): signed by the release workflow's own
+# script, with the secrets those keys belong to, the image checks against
+# the keys it carries itself; with another secret there is nothing to publish
+sign() { PIPEOS_RELEASE_KEY_ED25519=$1 PIPEOS_RELEASE_KEY_ML_DSA_87=$2 scripts/sign-release "$a" >"$t/sign.log" 2>&1; }
 ed=$(cat image/trial-keys/ed25519.seed); ml=$(cat image/trial-keys/ml-dsa-87.seed)
-if sign "$ed" "$ml" && checks && sign "$ed" "$ed" && ! checks && grep -q 'rule 4: the ml-dsa-87 signature' "$t/sign.log"; then r=ok; else r=no; cat "$t/sign.log" 2>/dev/null; fi
+if sign "$ed" "$ml" && [ -s "$img.sig" ] && ! sign "$ed" "$ed" && [ ! -e "$img.sig" ] \
+    && grep -q 'rule 4: the ml-dsa-87 signature' "$t/sign.log"; then r=ok; else r=no; cat "$t/sign.log"; fi
+rm -f "$img.sig"
 row "it carries both release keys: signed with their secrets it checks against them, and with another secret it does not" "$r"
 rm -rf "$t/signed.img" "$t/signed.img.sig" "$t/k"
 

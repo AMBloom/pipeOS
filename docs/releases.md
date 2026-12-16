@@ -149,22 +149,23 @@ bring many services and start none of them.
 
 ## From a tag to a signed file
 
-Decided on 2026-12-11 (#454). The workflow and the signing are not built
-yet; this is what they do when they are.
+Decided on 2026-12-11 (#454), built for #360:
+`.github/workflows/release-next.yml`.
 
 1. A tag, `v2027.03`, is pushed on a commit that is on `next`.
 2. The release workflow starts from that tag on one of GitHub's hosted
    builders. Nothing else starts it.
 3. It runs `scripts/build-release` on the tag, which gives the system image.
 4. It signs the image twice: once with the Ed25519 release key and once with
-   the ML-DSA-87 release key. Both keys are repository secrets.
+   the ML-DSA-87 release key. Both keys are repository secrets, and only
+   this step is given them (`scripts/sign-release`).
 5. It checks both signatures against the public keys the image carries, and
    stops if either fails.
 6. It publishes the image and its two signatures as a pre-release that is
    never marked latest (`scripts/check-release-channel`).
 
-- The version list (#382) and add-on bundles are signed the same way, by the
-  same workflow. The format of a signature, with its algorithm identifier,
+- The version list (#456) and add-on bundles (#444) will be signed the same
+  way. The format of a signature, with its algorithm identifier,
   is in "The signature file" below.
 - Who can therefore ship: anyone who can push a workflow to the repository
   or change its secrets can sign a release. Access to the repository is as
@@ -174,7 +175,7 @@ yet; this is what they do when they are.
 
 ## The release keys
 
-Built for #360. The keys themselves are not made yet: Sam makes them, once.
+Built for #360. The keys were made once, on 2026-12-15, on Sam's machine.
 
 - There are two, one Ed25519 and one ML-DSA-87. Each is a secret of 32
   bytes, from which the whole key is worked out, and a public key.
