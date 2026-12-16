@@ -36,9 +36,11 @@ jobs:
           PIPEOS_RELEASE_KEY_ML_DSA_87: ${{ secrets.PIPEOS_RELEASE_KEY_ML_DSA_87 }}
       - run: |
           image=$RUNNER_TEMP/release/pipeos-${GITHUB_REF_NAME#v}.squashfs
-          gh release create "$GITHUB_REF_NAME" "$image" "$image.sig" \
+          installer=$RUNNER_TEMP/release/pipeos-installer-${GITHUB_REF_NAME#v}.img
+          gh release create "$GITHUB_REF_NAME" "$image" "$image.sig" "$installer" "$installer.sig" \
             --prerelease --latest=false --verify-tag \
             --title "pipeOS ${GITHUB_REF_NAME#v}" \
-            --notes "SHA-256 of the image: $(sha256sum "$image" | cut -d' ' -f1)"
+            --notes "SHA-256 of the image: $(sha256sum "$image" | cut -d' ' -f1)
+          SHA-256 of the installer: $(sha256sum "$installer" | cut -d' ' -f1)"
         env:
           GH_TOKEN: ${{ github.token }}

@@ -20,10 +20,14 @@
 #   --garbage    fill GRUB's settings file with noise instead
 #   --serial     GRUB and the kernel also talk on the first serial port,
 #                for a virtual machine
+#   --installer  the bootable installer instead (#426): the first partition
+#                and IMAGE, signed, in slot a, and nothing more. Its menu
+#                starts the runlevel `installer`. The same IMAGE and
+#                signature give the same file
 #   --data MB    the size of the data partition (64; a real stick's takes
 #                the rest of the stick, which is the installer's work, #426)
 set -eu
-slot=a serial=no data=64 other='' try='' garbage=no
+slot=a serial=no data=64 other='' try='' garbage=no installer=no
 image='' stick=''
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -32,6 +36,7 @@ while [ $# -gt 0 ]; do
         --other) other=$2; shift 2 ;;
         --try) try=$2; shift 2 ;;
         --garbage) garbage=yes; shift ;;
+        --installer) installer=yes; shift ;;
         --data) data=$2; shift 2 ;;
         -*) echo "make-stick: unknown option $1" >&2; exit 2 ;;
         *) if [ -z "$image" ]; then image=$1; elif [ -z "$stick" ]; then stick=$1
@@ -43,6 +48,7 @@ if [ -z "$image" ] || [ -z "$stick" ]; then echo "usage: scripts/make-stick [opt
 no() { echo "make-stick: $*" >&2; exit 1; }
 case $slot in a) number=2 other_number=3 ;; b) number=3 other_number=2 ;; *) no "--slot is a or b" ;; esac
 case $try in ''|a|b) ;; *) no "--try is a or b" ;; esac
+[ "$installer" = no ] || [ -s "$image.sig" ] || no "the installer needs the image's signature, $image.sig"
 [ -z "$other" ] || [ -s "$other" ] || no "$other is not an image"
 [ -s "$image" ] || no "$image is not an image"
 packages=$(dirname "$image")/tool-packages
@@ -63,6 +69,12 @@ if [ "$serial" = yes ]; then
 else
     sed '/^@SERIAL@$/d; s/ @CONSOLE@//' "$here/image/grub/grub.cfg" > "$t/grub.cfg"
 fi
+if [ "$installer" = yes ]; then
+    sed -i 's/ panic=10/ panic=10 softlevel=installer/' "$t/grub.cfg"
+    # the image's own time, which is its commit's
+    SOURCE_DATE_EPOCH=$(od -An -tu4 -j8 -N4 "$image" | tr -d ' ') TZ=UTC
+    export SOURCE_DATE_EPOCH TZ
+fi
 locked usr/bin/grub-editenv "$t/grubenv" create
 locked usr/bin/grub-editenv "$t/grubenv" set "good=$slot"
 [ -z "$try" ] || locked usr/bin/grub-editenv "$t/grubenv" set "try=$try"
@@ -71,11 +83,24 @@ locked usr/bin/grub-editenv "$t/grubenv" set "good=$slot"
 
 "$here/scripts/make-boot-partition" "$t/tools" "$t/grub.cfg" "$t/grubenv" "$t/boot" || no "the boot partition was not made"
 
+start() { locked sbin/sfdisk -d "$stick" | sed -n "s/^.*$1 : start= *\([0-9]*\),.*$/\1/p"; }
 rm -f "$stick"
+if [ "$installer" = yes ]; then
+    # the IDs from what it installs, so that each version's is another disk
+    sum=$(cat "$image.sig" | sha256sum)
+    uuid() { echo "$sum" | cut -c"$1" | sed -E 's/^(.{8})(.{4}).(.{3}).(.{3})(.{12})$/\1-\2-4\3-8\4-\5/'; }
+    slot_mb=$(( ($(stat -c %s "$image") + $(stat -c %s "$image.sig")) / 1048576 + 1 ))
+    truncate -s "$((boot_mb + slot_mb + 2))M" "$stick"
+    printf 'label: gpt\nlabel-id: %s\nsize=%sM, type=U, uuid=%s, name=PIPEOS-BOOT\nsize=%sM, uuid=%s, name=PIPEOS-INSTALL\n' \
+        "$(uuid 1-32)" "$boot_mb" "$(uuid 17-48)" "$slot_mb" "$(uuid 33-64)" | locked sbin/sfdisk -q "$stick" >/dev/null || no "the partition table was not written"
+    dd if="$t/boot" of="$stick" bs=512 seek="$(start 1)" conv=notrunc,sparse status=none
+    cat "$image" "$image.sig" | dd of="$stick" bs=1M seek="$((boot_mb + 1))" iflag=fullblock conv=notrunc status=none
+    locked sbin/sfdisk --part-uuid "$stick" 1 | tr 'A-F' 'a-f'
+    exit 0
+fi
 truncate -s "$(( boot_mb + slot_mb + slot_mb + data + 2 ))M" "$stick"
 printf 'label: gpt\nsize=%sM, type=U, name=PIPEOS-BOOT\nsize=%sM, name=PIPEOS-A\nsize=%sM, name=PIPEOS-B\nname=PIPEOS-DATA\n' \
     "$boot_mb" "$slot_mb" "$slot_mb" | locked sbin/sfdisk -q "$stick" >/dev/null || no "the partition table was not written"
-start() { locked sbin/sfdisk -d "$stick" | sed -n "s/^.*$1 : start= *\([0-9]*\),.*$/\1/p"; }
 dd if="$t/boot" of="$stick" bs=512 seek="$(start 1)" conv=notrunc,sparse status=none
 
 # partition 4: ext4, empty, its top directory root's. Made as a file of

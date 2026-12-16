@@ -44,6 +44,8 @@ pub enum Purpose {
     VersionList,
     /// An add-on bundle.
     AddOn,
+    /// The bootable installer. No box takes one: the signature is for people.
+    Installer,
 }
 
 impl Purpose {
@@ -54,6 +56,7 @@ impl Purpose {
             Self::Image => "image",
             Self::VersionList => "version-list",
             Self::AddOn => "add-on",
+            Self::Installer => "installer",
         }
     }
 }

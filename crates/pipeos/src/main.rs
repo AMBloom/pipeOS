@@ -4,6 +4,7 @@
 //! through the door.
 
 mod announce;
+mod install;
 mod look;
 
 use std::path::{Path, PathBuf};
@@ -38,6 +39,8 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               pipeOS stick with the version that is running
   make-stick STICK --yes
               make it: everything on it is erased
+  installer   make sticks, asking at the keyboard which (the installer's
+              own stick starts this)
   updates     is there a newer version this box may be offered
   updates LIST
               take the version list in the file LIST, which must have its
@@ -255,6 +258,7 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("installer") => install::ask(&socket),
         Some("sticks") => sticks(&socket, None),
         Some("make-stick") if !yes => match new_name {
             Some(stick) => sticks(&socket, Some(&stick)),

@@ -129,6 +129,7 @@ impl Installer<'_> {
             stick.write_all(&vec![0; MB as usize]).map_err(at)?;
         }
         stick.sync_all().map_err(at)?;
+        eprintln!("pipeosd: making a stick: writing {id}");
         stick.seek(SeekFrom::Start(SLOT_A)).map_err(at)?;
         let image = File::open(&running).map_err(at)?;
         io::copy(&mut image.take(size), &mut stick).map_err(at)?;

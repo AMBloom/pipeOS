@@ -58,6 +58,10 @@
 #   --watchdog          a watchdog, which restarts the machine (default: none)
 #   --clock TIME        what the machine's own clock says when it is started,
 #                       such as 2020-01-01T00:00:00 (default: the time)
+#   --answer REGEX TEXT when a line matching REGEX is in LOG, type TEXT and
+#                       Enter on the serial port. Given more than once, each
+#                       waits for the one before, and looks only at what came
+#                       after it
 #   --cable-at REGEX    with --net: its cable is out, and is plugged in
 #                       when a line matching this is in LOG
 #
@@ -78,7 +82,7 @@
 # and with this machine's otherwise.
 set -eu
 PATH=$PATH:/usr/sbin:/sbin
-slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='' restart=no rate='' deadline=300 memory=2048 net=none cable='' clock=utc watchdog=no
+slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='' restart=no rate='' deadline=300 memory=2048 net=none cable='' answers='' clock=utc watchdog=no
 image='' log=''
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -98,6 +102,8 @@ while [ $# -gt 0 ]; do
         --net) net=user,restrict=on,model=e1000e,id=port; shift ;;
         --watchdog) watchdog=yes; shift ;;
         --clock) clock=$2; shift 2 ;;
+        --answer) answers="$answers$2	$3
+"; shift 3 ;;
         --cable-at) cable=$2; shift 2 ;;
         -*) echo "try-in-vm: unknown option $1" >&2; exit 2 ;;
         *) if [ -z "$image" ]; then image=$1; elif [ -z "$log" ]; then log=$1
@@ -220,7 +226,7 @@ fi
 if [ -z "${PIPEOS_NO_KVM:-}" ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then accel=kvm; else accel=tcg; fi
 set -- -accel "$accel"
 [ "$accel" = tcg ] || set -- "$@" -accel tcg
-set -- "$@" -m "$memory" -display none -nic "$net" -rtc "base=$clock" -serial "file:$log" -device qemu-xhci,id=usb
+set -- "$@" -m "$memory" -display none -nic "$net" -rtc "base=$clock" -chardev "file,id=serial,path=$log,input-path=$t/typed" -serial chardev:serial -device qemu-xhci,id=usb -device usb-kbd,bus=usb.0
 [ "$watchdog" = no ] || set -- "$@" -device i6300esb -action watchdog=reset
 if [ -n "$stick" ]; then
     set -- "$@" -drive "if=pflash,format=raw,readonly=on,file=$ovmf/OVMF_CODE.fd" \
@@ -238,8 +244,9 @@ fi
 if [ -n "$stick" ]; then first=,bootindex=0; else first=''; fi
 set -- "$@" -drive "if=none,id=stick,format=raw,file=$own${rate:+,throttling.bps-write=$((rate * 1048576))}" -device "usb-storage,bus=usb.0,drive=stick$first"
 : > "$log"
-mkfifo "$t/monitor"
-exec 3<> "$t/monitor"
+mkfifo "$t/monitor" "$t/typed"
+exec 3<> "$t/monitor" 4<> "$t/typed"
+read_to=0
 [ -z "$cable" ] || echo 'set_link port off' >&3
 qemu-system-x86_64 "$@" -monitor stdio <&3 >/dev/null 2> "$t/qemu.err" &
 qemu=$!
@@ -248,6 +255,16 @@ while :; do
     if [ -n "$cable" ] && grep -Eq -e "$cable" "$log"; then
         echo 'set_link port on' >&3
         cable=''
+    fi
+    if [ -n "$answers" ]; then
+        next=${answers%%
+*}
+        if tail -c "+$((read_to + 1))" "$log" | grep -aEq -e "${next%%	*}"; then
+            read_to=$(stat -c %s "$log")
+            printf '%s\n' "${next#*	}" >&4
+            answers=${answers#*
+}
+        fi
     fi
     if [ "$restart" = no ] && grep -Eq -e "$until" "$log"; then
         [ -z "$run" ] || [ "$cut" = yes ] || grep -q '^pipeos-test: end 0' "$log" || exit 4

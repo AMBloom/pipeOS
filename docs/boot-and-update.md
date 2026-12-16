@@ -390,9 +390,13 @@ and `pipeos make-stick`). Three things about how:
 Three ways to start it:
 
 - **From a bootable installer**, to make the first stick: the release
-  includes a small installer image that anyone can write to a stick with an
-  ordinary tool. Started in the machine, it installs onto a second, blank
-  stick. No Linux workstation is needed.
+  includes `pipeos-installer-VERSION.img`, about 300 MB, that anyone can
+  write to a stick with an ordinary tool. Started in the machine, it
+  installs onto a second stick. No Linux workstation is needed.
+  It is the same signed image, on a stick with the first partition and a
+  slot a, and no slot b or data volume. Its menu starts the runlevel
+  `installer` (`softlevel=installer`), which has no network and asks on the
+  screen which stick to make (`crates/pipeos/src/install.rs`).
 - **From a running box**: put a blank stick in a spare port and choose "make
   a stick" on the dashboard. In the first release; it is how a spare or a
   replacement stick is made on site.
