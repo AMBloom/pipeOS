@@ -9,6 +9,7 @@ mod caller;
 mod clock;
 mod hardware;
 mod health;
+mod installer;
 mod jobs;
 mod offers;
 mod slots;
@@ -351,6 +352,14 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
                 Err(reason) => Response::Refused { reason },
             }
         }
+        Request::Sticks {} => match own_stick(settings).and_then(|own| installer::sticks(&own, &settings.mounts)) {
+            Ok(sticks) => Response::Sticks { sticks },
+            Err(reason) => Response::Refused { reason },
+        },
+        Request::MakeStick { stick } => match make_stick(stick, settings) {
+            Ok(()) => Response::StickMade {},
+            Err(reason) => Response::Refused { reason },
+        },
         Request::Offer {} => the_offer(settings),
         Request::AcceptList { list, signature } => {
             let accepted = release::signature::Keys::read(&settings.release_keys)
@@ -383,6 +392,17 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             verdict: health::verdict(health::checks(&places(settings)), settings.health_limit),
         },
     }
+}
+
+fn make_stick(id: &str, settings: &Settings) -> Result<(), String> {
+    installer::Installer {
+        own: own_stick(settings)?,
+        mounts: &settings.mounts,
+        keys: release::signature::Keys::read(&settings.release_keys)
+            .map_err(|e| format!("this version's release keys cannot be read: {e}"))?,
+        boot_partition: Path::new(installer::BOOT_PARTITION),
+    }
+    .make(id)
 }
 
 fn the_offer(settings: &Settings) -> Response {

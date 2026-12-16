@@ -1,0 +1,31 @@
+#!/bin/sh
+# Make a stick's first partition as a file: FAT32, 64 MB, with GRUB where the
+# firmware looks for it, GRUB's menu, and its settings
+# (docs/boot-and-update.md section 3).
+#
+#   scripts/make-boot-partition TOOLS MENU GRUBENV OUT
+#
+# TOOLS is a directory the locked build tools are unpacked in; nothing of
+# this machine's is used. MENU is GRUB's menu (image/grub/grub.cfg, its
+# marks filled in). Every image carries one (scripts/assemble-image), which
+# the installer writes; scripts/make-stick makes its own. The same input
+# gives the same file: times are SOURCE_DATE_EPOCH's if that is set.
+set -eu
+[ $# -eq 4 ] || { echo "usage: scripts/make-boot-partition TOOLS MENU GRUBENV OUT" >&2; exit 2; }
+tools=$1 menu=$2 grubenv=$3 out=$4
+no() { echo "make-boot-partition: $*" >&2; exit 1; }
+locked() { tool=$1; shift; "$tools/lib/ld-musl-x86_64.so.1" --library-path "$tools/lib:$tools/usr/lib" "$tools/$tool" "$@"; }
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+# GRUB as one file, holding every part it needs to read the stick, a slot
+# and its settings
+locked usr/bin/grub-mkimage -O x86_64-efi -d "$tools/usr/lib/grub/x86_64-efi" -p /EFI/pipeos -o "$t/BOOTX64.EFI" \
+    part_gpt fat squash4 xzio normal configfile linux loadenv probe regexp test echo sleep reboot serial terminal efi_gop \
+    || no "GRUB was not made"
+cp "$menu" "$t/grub.cfg"; cp "$grubenv" "$t/grubenv"
+rm -f "$out"; truncate -s 64M "$out"
+locked sbin/mkfs.vfat -F 32 -s 1 -n PIPEOS-BOOT --invariant "$out" >/dev/null || no "the file system was not made"
+export MTOOLS_SKIP_CHECK=1
+locked usr/bin/mmd -i "$out" ::/EFI ::/EFI/BOOT ::/EFI/pipeos
+locked usr/bin/mcopy -i "$out" "$t/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
+locked usr/bin/mcopy -i "$out" "$t/grub.cfg" "$t/grubenv" ::/EFI/pipeos/

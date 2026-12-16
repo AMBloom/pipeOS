@@ -22,7 +22,7 @@ use release::signature::{self, Keys, Purpose, SignatureFile};
 const CHUNK: usize = 1024 * 1024;
 
 /// The first four bytes of a system image (a squashfs filesystem).
-const IMAGE_BEGINS: &[u8] = b"hsqs";
+pub const IMAGE_BEGINS: &[u8] = b"hsqs";
 
 /// What the boot loader told the kernel about this start.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,8 +60,8 @@ pub struct Stick {
 }
 
 impl Stick {
-    /// The device of partition `number` of the box's own disk.
-    pub fn partition(&self, number: u32) -> Result<PathBuf, String> {
+    /// Where the kernel describes the box's own disk, whole.
+    pub fn disk(&self) -> Result<PathBuf, String> {
         let id = format!("partuuid={}", self.started.disk);
         let blocks = self.sys_root.join("class/block");
         let entries = fs::read_dir(&blocks).map_err(|e| format!("{} cannot be read: {e}", blocks.display()))?;
@@ -73,19 +73,23 @@ impl Stick {
                 continue;
             }
             // the partitions of a disk lie side by side, inside the disk
-            let disk = fs::canonicalize(&first)
+            return fs::canonicalize(&first)
                 .ok()
                 .and_then(|first| first.parent().map(Path::to_path_buf))
-                .ok_or("the disk this box started from could not be followed")?;
-            for sibling in fs::read_dir(&disk).map_err(|e| e.to_string())?.flatten() {
-                let its_number = fs::read_to_string(sibling.path().join("partition"));
-                if its_number.is_ok_and(|text| text.trim() == number.to_string()) {
-                    return Ok(self.dev_root.join(sibling.file_name()));
-                }
-            }
-            return Err(format!("the disk {} has no partition {number}", self.started.disk));
+                .ok_or("the disk this box started from could not be followed".into());
         }
         Err(format!("no disk with the ID {} is attached", self.started.disk))
+    }
+
+    /// The device of partition `number` of the box's own disk.
+    pub fn partition(&self, number: u32) -> Result<PathBuf, String> {
+        for sibling in fs::read_dir(self.disk()?).map_err(|e| e.to_string())?.flatten() {
+            let its_number = fs::read_to_string(sibling.path().join("partition"));
+            if its_number.is_ok_and(|text| text.trim() == number.to_string()) {
+                return Ok(self.dev_root.join(sibling.file_name()));
+            }
+        }
+        Err(format!("the disk {} has no partition {number}", self.started.disk))
     }
 
     /// Writes the image in `file`, and its signature file after it, to the
@@ -148,7 +152,7 @@ impl Stick {
         slot.sync_all().map_err(at)?;
         drop(slot);
 
-        let read_back = match read_back(&device, size, written_beside.len()) {
+        let read_back = match read_back(&device, 0, size, written_beside.len()) {
             Err(e) => Err(at(e)),
             Ok(None) => Err("it ends before the image does".to_owned()),
             Ok(Some((_, after))) if after != written_beside => {
@@ -190,20 +194,21 @@ fn signature_beside(file: &Path) -> Result<(SignatureFile, Vec<u8>), String> {
     Ok((read, bytes))
 }
 
-/// Reads the first `size` bytes of `device` for their SHA-512, and the
+/// Reads `size` bytes of `device`, from `start`, for their SHA-512, and the
 /// `after` bytes that follow them. `None` when the device ends first.
 ///
 /// The device is read past the kernel's own copy of what was just written
 /// (`O_DIRECT`), so that it is the stick that answers. Where that is not
 /// possible (a file standing in for a device, in a test) it is read the
 /// ordinary way.
-fn read_back(device: &Path, size: u64, after: usize) -> io::Result<Option<([u8; 64], Vec<u8>)>> {
+pub fn read_back(device: &Path, start: u64, size: u64, after: usize) -> io::Result<Option<([u8; 64], Vec<u8>)>> {
     const BLOCK: usize = 4096;
     let direct = OpenOptions::new().read(true).custom_flags(libc::O_DIRECT).open(device);
     let mut written = match direct {
         Ok(file) => file,
         Err(_) => File::open(device)?,
     };
+    written.seek(SeekFrom::Start(start))?;
     // a direct read needs memory that starts on a block's edge
     let mut space = vec![0u8; CHUNK + BLOCK];
     let skip = space.as_ptr().align_offset(BLOCK);
@@ -399,7 +404,7 @@ mod tests {
         let copy = dev.join("copy");
         let read = |bytes: &[u8]| {
             fs::write(&copy, bytes).unwrap();
-            read_back(&copy, size as u64, 300).unwrap()
+            read_back(&copy, 0, size as u64, 300).unwrap()
         };
         let (_, wanted) = signature::measure(&bytes[..size]).unwrap();
         assert_eq!(read(&bytes), Some((wanted, bytes[size..].to_vec())));
