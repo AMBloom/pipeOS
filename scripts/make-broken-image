@@ -1,7 +1,7 @@
 #!/bin/sh
 # Make a version that a box must reject, for trying what a box does with one.
 #
-#   scripts/make-broken-image [--unhealthy] IMAGE BROKEN [VERSION]
+#   scripts/make-broken-image [--unhealthy|--frozen] IMAGE BROKEN [VERSION]
 #
 # Without --unhealthy it fails to start: the real kernel and start-up image
 # out of IMAGE, and a system whose init cannot run, so the kernel panics as
@@ -15,13 +15,17 @@
 # so it gives its verdict and can record why it was rejected. This needs
 # root as the build does (scripts/as-root).
 #
+# With --frozen it starts and never answers: the same, with another program
+# in the place of pipeosd, which does nothing. Its watchdog waits 40 seconds
+# and not three minutes, so that trying it is not slow.
+#
 # IMAGE is a system image from scripts/build-release, with what that left
 # beside it. BROKEN is the file to write. It says it is VERSION (default
 # 2027.04).
 set -eu
-unhealthy=no
-if [ "${1:-}" = --unhealthy ]; then unhealthy=yes; shift; fi
-case $# in 2|3) ;; *) echo "usage: scripts/make-broken-image [--unhealthy] IMAGE BROKEN [VERSION]" >&2; exit 2 ;; esac
+whole=''
+case ${1:-} in --unhealthy|--frozen) whole=$1; shift ;; esac
+case $# in 2|3) ;; *) echo "usage: scripts/make-broken-image [--unhealthy|--frozen] IMAGE BROKEN [VERSION]" >&2; exit 2 ;; esac
 image=$1 broken=$2 version=${3:-2027.04}
 no() { echo "make-broken-image: $*" >&2; exit 1; }
 [ -s "$image" ] || no "$image is not an image"
@@ -32,7 +36,7 @@ packages=$out/tool-packages
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 
-if [ "$unhealthy" = yes ]; then
+if [ -n "$whole" ]; then
     for f in source/image source/scripts/assemble-image source/scripts/as-root packages apk.static pipeos pipeosd pipeos-cpio; do
         [ -e "$out/$f" ] || no "there is no $f beside $image: it must be as scripts/build-release left it"
     done
@@ -40,8 +44,16 @@ if [ "$unhealthy" = yes ]; then
     mkdir "$t/source"
     cp -R "$out/source/image" "$t/source/image"
     service=$t/source/image/system/etc/init.d/pipeosd
-    sed -i 's|^command_args="--allow-uid \(.*\)"$|command_args="--allow-uid \1 --state-dir /data/system/slots/state"|' "$service"
-    grep -q '^command_args=.* --state-dir /data/system/slots/state"$' "$service" \
+    if [ "$whole" = --frozen ]; then
+        sed -i -e 's|^command=.*|command=/bin/sleep|' -e 's|^command_args=.*|command_args=100000|' "$service"
+        sed -i 's|^watchdog=180$|watchdog=40|' "$t/source/image/startup/init"
+        grep -q '^watchdog=40$' "$t/source/image/startup/init" || no "image/startup/init no longer has the line this changes"
+        changed='^command_args=100000$'
+    else
+        sed -i 's|^command_args="\(.*\)"$|command_args="\1 --state-dir /data/system/slots/state"|' "$service"
+        changed='^command_args=.* --state-dir /data/system/slots/state"$'
+    fi
+    grep -q "$changed" "$service" \
         || no "image/system/etc/init.d/pipeosd no longer has the line this changes"
     # the time the build gave every file: the tagged commit's
     epoch=$(stat -c %Y "$out/source/image/services")

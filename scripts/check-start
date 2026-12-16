@@ -327,6 +327,16 @@ after 'by the server:' 1 | grep -q '^clock     2031-02-27 .*, last set 2031-02-2
 [ "$r" = ok ] || show "$t/clock"
 row "with a network, the clock is set from a time server by itself, and when that was is kept" "$r"
 
+# the watchdog (#529), told to wait 40 seconds and not three minutes: a box
+# that is well is still there after 50, and one whose pipeosd is stopped
+# where it stands restarts, with nobody asking it to. (About 100 seconds.)
+if vm --deadline 300 --watchdog --append pipeos.watchdog=40 --until-restart --run 'sleep 50
+        su -s /bin/sh pipeos -c "pipeos health"
+        kill -STOP "$(cat /run/pipeos/pipeosd.pid)"; echo frozen; sleep 150; echo "still here"' "$img" "$t/dog.log" >/dev/null \
+    && grep -aq '^pipeos-startup: watchdog: .*, active, 40 seconds' "$t/dog.log" && grep -aq '^pass' "$t/dog.log" \
+    && grep -aq '^frozen' "$t/dog.log" && ! grep -aq '^still here' "$t/dog.log"; then r=ok; else r=no; show "$t/dog.log"; fi
+row "the watchdog leaves a box that is well alone, and restarts one whose pipeosd has frozen" "$r"
+
 unsq -q -n -d "$t/s" "$img" boot/initramfs-pipeos bin/busybox lib/ld-musl-x86_64.so.1 >/dev/null 2>&1 || true
 "$t/s/lib/ld-musl-x86_64.so.1" "$t/s/bin/busybox" cpio -t < "$t/s/boot/initramfs-pipeos" > "$t/startup.list" 2>/dev/null || true
 unsq -lln "$img" > "$t/entries" 2>/dev/null || true
@@ -454,6 +464,21 @@ if "$here/scripts/make-broken-image" --unhealthy "$img" "$t/unhealthy.squashfs" 
         && grep -aq '^starts    slot a' "$t/h-after.log"; then r=ok; else r=no; show "$t/h-write.log" "$t/h-try.log" "$t/h-after.log"; fi
 else r=no; show "$t/unhealthy.log"; fi
 row "a box updated to a version that starts and fails its health check is back on the old one by itself, and says which was rejected and why" "$r"
+
+# a version that starts and then does nothing (#529): its pipeosd never
+# answers, so it gives no verdict and nothing in it restarts the box. The
+# update is written with the watchdog running and waiting 40 seconds, onto a
+# stick so slow that the writing alone takes longer. (About 2 minutes.)
+if "$here/scripts/make-broken-image" --frozen "$img" "$t/frozen.squashfs" 2027.04 2>"$t/frozen.log"; then
+    rm -f "$t/stick.firmware"
+    if id=$(stick "$img" "$t/stick") \
+        && update "$t/stick" "$t/frozen.squashfs" "$t/f-write.log" --deadline 300 --write-rate 5 --watchdog --append pipeos.watchdog=40 \
+        && boot "$t/stick" "$t/f-try.log" --deadline 300 --watchdog --until 'pipeosd: slots: running slot a; DidNotLast' \
+        && by_grub "$t/f-try.log" "$id" b 2027.04 && ! grep -aq 'Kernel panic' "$t/f-try.log" \
+        && versions "$t/stick" "$t/f-after.log" \
+        && grep -aq '^tried     2027.04: rejected: it was started and did not stay up' "$t/f-after.log"; then r=ok; else r=no; show "$t/f-write.log" "$t/f-try.log" "$t/f-after.log"; fi
+else r=no; show "$t/frozen.log"; fi
+row "an update to a version that freezes is written without setting the watchdog off, and the watchdog brings the old version back" "$r"
 
 # the working set (#520), on one stick over three starts: a job is run and
 # the box restarted; it is run again, and the power cut as soon as it ends;

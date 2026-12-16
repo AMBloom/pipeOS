@@ -55,6 +55,7 @@
 #   --net               a wired network card of the M920q's kind (e1000e), on
 #                       a network with a router that gives addresses and
 #                       leads nowhere (default: no card)
+#   --watchdog          a watchdog, which restarts the machine (default: none)
 #   --clock TIME        what the machine's own clock says when it is started,
 #                       such as 2020-01-01T00:00:00 (default: the time)
 #   --cable-at REGEX    with --net: its cable is out, and is plugged in
@@ -77,7 +78,7 @@
 # and with this machine's otherwise.
 set -eu
 PATH=$PATH:/usr/sbin:/sbin
-slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='' restart=no rate='' deadline=300 memory=2048 net=none cable='' clock=utc
+slot=a id='' decoy='' stick='' on='' tools='' run='' append='' until='' restart=no rate='' deadline=300 memory=2048 net=none cable='' clock=utc watchdog=no
 image='' log=''
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -95,6 +96,7 @@ while [ $# -gt 0 ]; do
         --deadline) deadline=$2; shift 2 ;;
         --memory) memory=$2; shift 2 ;;
         --net) net=user,restrict=on,model=e1000e,id=port; shift ;;
+        --watchdog) watchdog=yes; shift ;;
         --clock) clock=$2; shift 2 ;;
         --cable-at) cable=$2; shift 2 ;;
         -*) echo "try-in-vm: unknown option $1" >&2; exit 2 ;;
@@ -219,6 +221,7 @@ if [ -z "${PIPEOS_NO_KVM:-}" ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then accel
 set -- -accel "$accel"
 [ "$accel" = tcg ] || set -- "$@" -accel tcg
 set -- "$@" -m "$memory" -display none -nic "$net" -rtc "base=$clock" -serial "file:$log" -device qemu-xhci,id=usb
+[ "$watchdog" = no ] || set -- "$@" -device i6300esb -action watchdog=reset
 if [ -n "$stick" ]; then
     set -- "$@" -drive "if=pflash,format=raw,readonly=on,file=$ovmf/OVMF_CODE.fd" \
         -drive "if=pflash,format=raw,file=$stick.firmware"

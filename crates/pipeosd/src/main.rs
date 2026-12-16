@@ -14,6 +14,7 @@ mod jobs;
 mod offers;
 mod slots;
 mod state;
+mod watchdog;
 mod working;
 
 use std::fs;
@@ -47,12 +48,14 @@ struct Settings {
     release_keys: PathBuf,
     working: working::Working,
     write_out_every: Duration,
+    watchdog: Option<PathBuf>,
 }
 
 const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root DIR] [--health-limit SECONDS]
                [--data-volume DIR] [--state-dir DIR] [--mounts FILE]
                [--dev-root DIR] [--command-line FILE] [--boot-dir DIR]
                [--release-keys DIR] [--working-dir DIR] [--write-out-every SECONDS]
+               [--watchdog FILE]
        pipeosd --version
 
   --allow-uid UID   the one user whose requests are carried out (required)
@@ -77,7 +80,10 @@ const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root 
                     beside the socket)
   --write-out-every SECONDS
                     how often the working set is written to the data volume
-                    (default 3600)";
+                    (default 3600)
+  --watchdog FILE   hold off the machine's watchdog, FILE, while this program
+                    answers. Once it has, the machine restarts when this
+                    program ends";
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>, String> {
     let mut socket = PathBuf::from(door::DEFAULT_SOCKET);
@@ -92,6 +98,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
     let mut boot_dir = None;
     let mut working_dir = None;
     let mut write_out_every = Duration::from_secs(3600);
+    let mut watchdog = None;
     let mut release_keys = PathBuf::from(release::signature::Keys::IN_THE_IMAGE);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
@@ -106,6 +113,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
             "--command-line" => command_line = value("--command-line")?.into(),
             "--boot-dir" => boot_dir = Some(PathBuf::from(value("--boot-dir")?)),
             "--working-dir" => working_dir = Some(PathBuf::from(value("--working-dir")?)),
+            "--watchdog" => watchdog = Some(PathBuf::from(value("--watchdog")?)),
             "--release-keys" => release_keys = value("--release-keys")?.into(),
             "--allow-uid" => {
                 let text = value("--allow-uid")?;
@@ -128,6 +136,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
     Ok(Some(Settings {
         working: working::Working::new(&memory, &data_volume.join("working")),
         write_out_every,
+        watchdog,
         socket,
         allow_uid,
         sys_root,
@@ -190,6 +199,9 @@ fn serve(settings: Settings) -> io::Result<()> {
         settings.socket.display(),
         settings.allow_uid
     );
+    if let Some(watchdog) = &settings.watchdog {
+        watchdog::hold_off(watchdog.clone(), settings.socket.clone());
+    }
     let settings = Arc::new(settings);
     if let Some(boot::Start::Trial(trying)) = start {
         // the door is open now, which the verdict's first check needs
