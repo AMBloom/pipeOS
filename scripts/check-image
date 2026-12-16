@@ -106,7 +106,7 @@ cmp -s "$t/startup/init" image/startup/init && cmp -s "$t/startup/modules" image
 row "it holds the start-up image, with this commit's first program and list of drivers" "$r"
 
 # the system's own files and the services that start
-unsq -q -n -d "$t/own" "$img" etc/init.d etc/runlevels >/dev/null 2>&1 || true
+unsq -q -n -d "$t/own" "$img" etc/init.d etc/pipeos etc/runlevels >/dev/null 2>&1 || true
 # (not the release keys: a trial carries its own, and has a row below)
 same=yes
 for file in $(cd image/system && find . -type f | sed 's|^\./||' | grep -v '^etc/pipeos/release-keys/'); do

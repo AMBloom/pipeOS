@@ -53,7 +53,7 @@ Built in, and off until the owner turns it on:
 |---|---|---|
 | `pipeos-web` | core, rebuild | The dashboard and its API. |
 | `pipeos-identity` | core, carry | The box's permanent id from its hardware. |
-| `pipeos-firewall` | core, carry | Local network only. |
+| `pipeos-firewall`, `pipeos-net` | core, carry | Every wired port asks for an address by itself. Only the local network gets in, only to services that are on, and IPv4 only. If the rules cannot be loaded the box stays off the network (#528). |
 | `pipeos-mdns` | core, carry and change | Announces the box's own name; `pipeos.local` by one holder (#428). |
 | `pipeos-vault` | core, carry and change | Sealed to the TPM, not to values read from the hardware (#439). |
 | `pipeos-nas` | core, carry | The storage share; runs when the share is on. |

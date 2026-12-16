@@ -1,0 +1,37 @@
+# What may reach this box (#528): the local network, and on it only the ports
+# of services that are on. Loaded whole or not at all, by pipeos-firewall.
+#
+# A service opens its port when it starts and closes it when it stops:
+#     nft add element inet pipeos tcp_open '{ 443 }'
+#     nft delete element inet pipeos tcp_open '{ 443 }'
+#
+# "Local" is an address that the internet does not route. A box is never
+# given a way round this rule: there is no service here for the outside.
+table inet pipeos
+delete table inet pipeos
+table inet pipeos {
+	set local {
+		type ipv4_addr
+		flags interval
+		elements = { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 }
+	}
+	set tcp_open {
+		type inet_service
+	}
+	set udp_open {
+		type inet_service
+	}
+	chain input {
+		type filter hook input priority filter; policy drop;
+		iif lo accept
+		ct state established,related accept
+		ct state invalid drop
+		ip saddr != @local drop
+		icmp type echo-request accept
+		tcp dport @tcp_open accept
+		udp dport @udp_open accept
+	}
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+	}
+}

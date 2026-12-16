@@ -146,6 +146,46 @@ row "after the start the system uses no more than 256 MB of memory" "$r"
 grep -q '^limits: 524288 131072' "$log" && r=ok || { r=no; grep '^limits' "$log" || true; }
 row "the working set may use 128 MB of memory and the system's memory layer 512 MB, and not half the machine" "$r"
 
+# on the network (#528), in one start: first with the cable out, then
+# plugged in. Another machine is a network of its own inside this one, joined
+# to it by a cable of the kernel's (veth), with an address the internet does
+# not route and one that it does. Two ports are listened on and one is open.
+# The last question is asked with the rules gone: it shows that only they
+# kept the outside out
+# shellcheck disable=SC2016  # the command is for the shell in the machine
+vm --net --cable-at '^cable: out' --run 'address() { ip -4 addr show dev eth0 | sed -n "s/^ *inet \([0-9.]*\).*/\1/p"; }
+        su -s /bin/sh pipeos -c "pipeos health"
+        echo "cable: out, address: $(address)"
+        i=0; until [ -n "$(address)" ] || [ "$i" -ge 60 ]; do i=$((i + 1)); sleep 1; done
+        echo "cable: in, address: $(address)"
+        echo "ipv6: $(ip -6 addr | grep -c inet6)"
+        unshare -n sleep 600 & sleep 1; other=$!
+        ip link add near type veth
+        for far in /sys/class/net/veth*; do far=${far##*/}; done # the other end, as the kernel names it
+        ip link set "$far" netns "$other"
+        theirs() { nsenter -t "$other" -n "$@"; }
+        ip link set near up; theirs ip link set "$far" up
+        for net in 192.168.77 203.0.113; do ip addr add $net.1/24 dev near; theirs ip addr add $net.2/24 dev "$far"; done
+        for port in 4430 4431; do nc -lk -p $port -e echo answered & done
+        nft add element inet pipeos tcp_open "{ 4430 }"
+        sleep 1
+        try() { echo "$1: $(theirs nc -w 3 "$2" "$3" < /dev/null 2>/dev/null)"; }
+        try "inside, open" 192.168.77.1 4430
+        try "inside, closed" 192.168.77.1 4431
+        try "outside, open" 203.0.113.1 4430
+        nft delete table inet pipeos
+        try "outside, no rules" 203.0.113.1 4430' "$img" "$t/net.log" >/dev/null || true
+tr -d '\r' < "$t/net.log" > "$t/net"
+grep -q '^cable: out, address: $' "$t/net" && grep -q '^cable: in, address: 10\.0\.2\.' "$t/net" && r=ok || r=no
+[ "$r" = ok ] || show "$t/net"
+row "a wired port asks for an address by itself, and gets one when the cable is plugged in later" "$r"
+sed '/^cable: out/q' "$t/net" | grep -q '^pass$' && r=ok || r=no
+row "a box with no network starts and passes its health check" "$r"
+grep -q '^inside, open: answered$' "$t/net" && grep -q '^inside, closed: $' "$t/net" && grep -q '^outside, open: $' "$t/net" \
+    && grep -q '^outside, no rules: answered$' "$t/net" && grep -q '^ipv6: 0$' "$t/net" && r=ok || r=no
+[ "$r" = ok ] || grep -E '^(inside|outside|ipv6)' "$t/net" || show "$t/net"
+row "another machine on the local network reaches an open port and no other, and one from outside reaches nothing" "$r"
+
 unsq -q -n -d "$t/s" "$img" boot/initramfs-pipeos bin/busybox lib/ld-musl-x86_64.so.1 >/dev/null 2>&1 || true
 "$t/s/lib/ld-musl-x86_64.so.1" "$t/s/bin/busybox" cpio -t < "$t/s/boot/initramfs-pipeos" > "$t/startup.list" 2>/dev/null || true
 unsq -lln "$img" > "$t/entries" 2>/dev/null || true
