@@ -85,6 +85,9 @@ pub enum Request {
         /// The script, whole, with its first line saying what runs it.
         script: String,
     },
+    /// Write the working set, which is kept in memory, to the stick now.
+    /// It is asked for when the box stops; otherwise it happens hourly.
+    WriteOut {},
     /// Run a job now, as its own user, and wait for it: at most
     /// [`JOB_LIMIT`].
     RunJob {
@@ -163,6 +166,8 @@ pub enum Response {
         /// What became of each version that was tried, oldest first.
         tried: Vec<Tried>,
     },
+    /// The answer to [`Request::WriteOut`]: all of it is on the stick.
+    WrittenOut {},
     /// The answer to [`Request::SetJob`].
     JobSaved {
         /// The job.
@@ -327,6 +332,7 @@ mod tests {
                 script: "#!/bin/sh\n".into(),
             },
             Request::RunJob { job: "x".into() },
+            Request::WriteOut {},
         ] {
             let mut out = Vec::new();
             write_frame(&mut out, &request).unwrap();

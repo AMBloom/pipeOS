@@ -98,6 +98,7 @@ id=$(vm --decoy "$t/decoy" --run 'd=$(awk "\$2 == \"/data\" { print \$1, \$3, \$
         echo "as root: $(pipeos hardware 2>&1)"
         printf "#!/bin/sh\necho job: \$(id -u) \$(grep -c NoNewPrivs:.1 /proc/self/status)\ncat /data/state/version\n" > /tmp/job
         su -s /bin/sh pipeos -c "pipeos set-job first /tmp/job; pipeos run-job first"
+        echo "limits: $(df -k / /run/pipeos/working | awk "NR > 1 { print \$2 }" | tr "\n" " ")"
         echo "runs as: $(ps -o user,args | grep "[p]ipeosd --allow-uid")"
         sleep 2
         awk "/^MemTotal:/ { t = \$2 } /^MemAvailable:/ { a = \$2 } END { print \"in use: \" int((t - a) / 1024) }" /proc/meminfo' \
@@ -141,6 +142,9 @@ used=$(sed -n 's/^in use: \([0-9]*\).*/\1/p' "$log")
 echo "memory in use after the start: ${used:-unknown} MB"
 [ -n "$used" ] && [ "$used" -gt 0 ] && [ "$used" -le 256 ] && r=ok || r=no
 row "after the start the system uses no more than 256 MB of memory" "$r"
+
+grep -q '^limits: 524288 131072' "$log" && r=ok || { r=no; grep '^limits' "$log" || true; }
+row "the working set may use 128 MB of memory and the system's memory layer 512 MB, and not half the machine" "$r"
 
 unsq -q -n -d "$t/s" "$img" boot/initramfs-pipeos bin/busybox lib/ld-musl-x86_64.so.1 >/dev/null 2>&1 || true
 "$t/s/lib/ld-musl-x86_64.so.1" "$t/s/bin/busybox" cpio -t < "$t/s/boot/initramfs-pipeos" > "$t/startup.list" 2>/dev/null || true
@@ -248,6 +252,29 @@ if "$here/scripts/make-broken-image" --unhealthy "$img" "$t/unhealthy.squashfs" 
         && grep -aq '^starts    slot a' "$t/h-after.log"; then r=ok; else r=no; show "$t/h-write.log" "$t/h-try.log" "$t/h-after.log"; fi
 else r=no; show "$t/unhealthy.log"; fi
 row "a box updated to a version that starts and fails its health check is back on the old one by itself, and says which was rejected and why" "$r"
+
+# the working set (#520), on one stick over three starts: a job is run and
+# the box restarted; it is run again, and the power cut as soon as it ends;
+# then what is left is looked at. Directly and not by GRUB: 3 short starts
+rm -f "$t/stick.firmware"
+# shellcheck disable=SC2016  # the commands are for the shell in the machine
+job='printf "#!/bin/sh\necho done\n" > /tmp/job
+ask() { su -s /bin/sh pipeos -c "pipeos $*"; }
+look() { echo "$1: runs $(wc -l < /data/working/history/first) started $(cat /data/jobs/first/last-started) name $(ask name)"; }'
+if stick "$img" "$t/stick" >/dev/null \
+    && vm --on "$t/stick" --until-restart --run "$job
+ask name desk; ask set-job first /tmp/job; ask run-job first; reboot; sleep 100" "$img" "$t/w-stop.log" >/dev/null \
+    && vm --on "$t/stick" --until '^cut now' --run "$job
+look restarted; sleep 1; ask name desk-two; ask run-job first; echo cut now; sleep 100" "$img" "$t/w-cut.log" >/dev/null \
+    && vm --on "$t/stick" --run "$job
+look cut" "$img" "$t/w-after.log" >/dev/null; then
+    restarted=$(tr -d '\r' < "$t/w-cut.log" | sed -n 's/^restarted: //p') cut=$(tr -d '\r' < "$t/w-after.log" | sed -n 's/^cut: //p')
+    first=$(echo "$restarted" | sed -n 's/^runs 1 started \([0-9]*\) name desk$/\1/p')
+    second=$(echo "$cut" | sed -n 's/^runs 1 started \([0-9]*\) name desk-two$/\1/p')
+    [ -n "$first" ] && [ -n "$second" ] && [ "$second" -gt "$first" ] && r=ok || { r=no; echo "$restarted / $cut"; }
+else r=no; fi
+[ "$r" = ok ] || show "$t/w-stop.log" "$t/w-cut.log" "$t/w-after.log"
+row "a restart keeps the history of jobs; a power cut loses what came since, and not a setting or when the job last started" "$r"
 
 rm -f "$t/stick.firmware"
 stick "$img" "$t/stick" >/dev/null

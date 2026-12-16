@@ -230,7 +230,11 @@ Sam accepted these for now; any of them can be overturned in review.
    machine.
 3. **The in-memory working set** (`pipeos-hot`, `pipeos-work`) stays, because
    it exists to spare the stick. It is rebuilt with its known defect (#413)
-   fixed and a test for it. Sam confirmed this the same day.
+   fixed and a test for it. Sam confirmed this the same day. Built in #520
+   (`crates/pipeosd/src/working.rs`): the history of jobs, logs and usage
+   figures, in at most 128 MB of memory, written to the stick each hour and
+   before a restart. A file on the stick is removed only if this start read
+   or wrote it.
 4. **A support toolkit.** No diagnostic packages in the image. The health
    check's report is what an owner sends. (2026-12-11: the probing tools
    become add-on bundles, section 6.)

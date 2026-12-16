@@ -85,7 +85,8 @@ done
 [ -b "$device" ] || fail "the disk $disk has no partition $number for slot $slot"
 
 mount -t squashfs -o ro "$device" /system || fail "slot $slot of the disk $disk ($device) holds no system image"
-mount -t tmpfs -o mode=0755 memory /memory || fail "the memory layer could not be made"
+# 512 MB at most, and not the kernel's half of the machine (#520)
+mount -t tmpfs -o mode=0755,size=512m memory /memory || fail "the memory layer could not be made"
 mkdir /memory/changes /memory/work
 mount -t overlay -o lowerdir=/system,upperdir=/memory/changes,workdir=/memory/work system /newroot \
     || fail "the memory layer could not be put over the system"

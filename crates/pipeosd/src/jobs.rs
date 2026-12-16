@@ -10,6 +10,7 @@
 //!   NAME/           root's; the job may look in and change nothing
 //!     run           what the job runs
 //!     output        what it last printed; the job cannot open it
+//!     last-started  when it last started, in seconds since 1970
 //!     files/        the job's own, and no other job's
 //! ```
 //!
@@ -23,10 +24,12 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, chown};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::working::Working;
 
 /// The user numbers jobs are given, above every number the image uses.
 const FIRST_USER: u32 = 10_000;
@@ -168,9 +171,24 @@ impl Drop for Running {
     }
 }
 
+/// Writes down that a job starts now, straight to the stick: after a power
+/// cut the box must not think it has yet to run, and run it twice (#520).
+fn write_started(folder: &Path) -> io::Result<u64> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let beside = folder.join("last-started.new");
+    let mut file = File::create(&beside)?;
+    writeln!(file, "{now}")?;
+    file.sync_all()?;
+    fs::rename(&beside, folder.join("last-started"))?;
+    File::open(folder)?.sync_all()?;
+    Ok(now)
+}
+
 /// Runs a job as its own user, and waits for it. Whatever it started and
 /// left running is stopped with it.
-pub fn run(data: &Path, name: &str, limit: Duration) -> Result<Ran, String> {
+pub fn run(data: &Path, name: &str, limit: Duration, working: &Working) -> Result<Ran, String> {
     let folder = data.join("jobs").join(name);
     if !folder.is_dir() {
         return Err(format!("there is no job {name}"));
@@ -189,6 +207,7 @@ pub fn run(data: &Path, name: &str, limit: Duration) -> Result<Ran, String> {
         .map_err(|e| format!("what the job prints cannot be kept: {e}"))?;
     let printed = |file: &File| file.try_clone().map_err(|e| e.to_string());
     let files = folder.join("files");
+    let started_at = write_started(&folder).map_err(|e| format!("the job {name} was not started: {e}"))?;
     // Another user with no groups of root's, which the standard library
     // sees to, and no way back: setpriv makes a set-uid program powerless.
     let started = Command::new("setpriv")
@@ -215,6 +234,11 @@ pub fn run(data: &Path, name: &str, limit: Duration) -> Result<Ran, String> {
         }
     };
     let swept = stop_all_of(user);
+    let code = ended.as_ref().ok().and_then(ExitStatus::code);
+    let line = serde_json::json!({"started": started_at, "seconds": began.elapsed().as_secs(), "code": code});
+    if let Err(why) = working.add_to_history(name, &line.to_string()) {
+        eprintln!("pipeosd: {why}");
+    }
     if ended.is_err() {
         let _ = child.kill();
         let _ = child.wait();
