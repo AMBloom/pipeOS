@@ -52,6 +52,8 @@ pub enum Told {
     Counted {
         primes: u64,
     },
+    /// It counts something else now.
+    Busy {},
     /// My own number, said before I know yours; and what I am.
     Number {
         number: String,

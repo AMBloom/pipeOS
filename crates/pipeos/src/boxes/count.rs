@@ -34,6 +34,22 @@ const SMALLEST_PIECE: u64 = 100_000_000;
 const STILL: Duration = Duration::from_secs(1);
 const LOST: Duration = Duration::from_secs(5);
 
+/// The longest a box may take over one piece, whatever it says meanwhile: far
+/// more than the slowest box needs for the largest.
+const ONE_PIECE: Duration = Duration::from_secs(120);
+
+/// How long to leave a box that counts something else, before it is asked
+/// again; and how long a link is kept with nothing to ask.
+const BUSY: Duration = Duration::from_millis(500);
+const IDLE: Duration = Duration::from_secs(2);
+
+/// What came of asking for a piece.
+enum Came {
+    Primes(u64),
+    /// The box counts for somebody else: the piece goes to another.
+    Busy,
+}
+
 /// The counts that are remembered, to show one box's time beside four.
 const REMEMBERED: usize = 5;
 
@@ -173,7 +189,8 @@ impl Boxes {
                 now.boxes.insert(id.clone(), name);
                 now.number
             };
-            self.on_a_thread(move |boxes| {
+            let member = id.clone();
+            let begun = self.on_a_thread(move |boxes| {
                 let done = boxes.give_out(number, &id, at);
                 let mut counts = held(&boxes.counts);
                 if let Some(now) = counts.now.as_mut().filter(|now| now.number == number) {
@@ -185,15 +202,17 @@ impl Boxes {
                 }
                 done
             });
+            if !begun && let Some(now) = held(&self.counts).now.as_mut() {
+                now.at_work.remove(&member);
+            }
         }
     }
 
     /// Gives one box a piece after another until there are none.
     fn give_out(&self, number: u64, id: &str, at: Option<Ipv4Addr>) -> Result<(), String> {
-        let mut talk = match at {
-            Some(at) if id != self.id => Some(self.open(at, |who| who.id() == id)?),
-            _ => None,
-        };
+        let at = at.filter(|_| id != self.id);
+        let mut talk = None;
+        let mut last = Instant::now();
         loop {
             let piece = {
                 let mut counts = held(&self.counts);
@@ -208,13 +227,34 @@ impl Boxes {
             let Some(piece) = piece else {
                 // the last pieces are out, and one may come back
                 thread::sleep(Duration::from_millis(100));
+                if last.elapsed() > IDLE {
+                    // the other end would close it soon
+                    talk = None;
+                }
                 continue;
             };
-            let primes = match &mut talk {
-                Some(talk) => ask_for(talk, piece)?,
-                None => self.count_here(piece, || Ok(()))?,
+            let came = match at {
+                None => self.count_own(number, piece)?,
+                Some(at) => {
+                    let mut open = match talk.take() {
+                        Some(open) => open,
+                        None => self.open(at, |who| who.id() == id)?,
+                    };
+                    let came = self.ask_for(&mut open, number, piece)?;
+                    talk = Some(open);
+                    came
+                }
             };
-            self.counted(number, id, piece, primes);
+            last = Instant::now();
+            match came {
+                Came::Primes(primes) => self.counted(number, id, piece, primes),
+                Came::Busy => {
+                    if let Some(now) = held(&self.counts).now.as_mut().filter(|now| now.number == number) {
+                        now.run.lost(id);
+                    }
+                    thread::sleep(BUSY);
+                }
+            }
         }
     }
 
@@ -240,13 +280,47 @@ impl Boxes {
         counts.before.truncate(REMEMBERED);
     }
 
-    /// Counts a piece on this box, after everything else the box has to do.
-    /// `still` is called every second while it lasts.
-    fn count_here(&self, piece: Piece, mut still: impl FnMut() -> Result<(), String>) -> Result<u64, String> {
-        // one at a time, whoever asks
-        if self.is_counting.swap(true, Ordering::SeqCst) {
-            return Err("this box is counting already".into());
+    /// Counts a piece of this box's own count. It waits for one that another
+    /// box asked for, and that box gets no other before this one's turn.
+    fn count_own(&self, number: u64, piece: Piece) -> Result<Came, String> {
+        self.own_waits.store(true, Ordering::SeqCst);
+        while self.is_counting.swap(true, Ordering::SeqCst) {
+            if !self.is_current(number) {
+                self.own_waits.store(false, Ordering::SeqCst);
+                return Err("the count was stopped".into());
+            }
+            thread::sleep(Duration::from_millis(20));
         }
+        self.own_waits.store(false, Ordering::SeqCst);
+        self.count_here(piece, || Ok(())).map(Came::Primes)
+    }
+
+    fn is_current(&self, number: u64) -> bool {
+        held(&self.counts).now.as_ref().is_some_and(|now| now.number == number)
+    }
+
+    /// Has another box count a piece, for as long as it says that it does.
+    fn ask_for(&self, talk: &mut Talk, number: u64, piece: Piece) -> Result<Came, String> {
+        let until = Instant::now() + ONE_PIECE;
+        let mut told = talk.ask(&Ask::Count(piece))?;
+        loop {
+            match told {
+                // what cannot be is no answer
+                Told::Counted { primes } if primes <= piece.to - piece.from => return Ok(Came::Primes(primes)),
+                Told::Busy {} => return Ok(Came::Busy),
+                Told::StillCounting {} if Instant::now() < until && self.is_current(number) => {}
+                Told::No { why } => return Err(why),
+                _ => return Err("the box did not count its piece".into()),
+            }
+            talk.link.set_until(Instant::now() + LOST);
+            told = talk.hear().map_err(|e| e.to_string())?;
+        }
+    }
+
+    /// Counts a piece on this box, after everything else the box has to do:
+    /// whoever calls it has set `is_counting`, so that there is one at a
+    /// time. `still` is called every second while it lasts.
+    fn count_here(&self, piece: Piece, mut still: impl FnMut() -> Result<(), String>) -> Result<u64, String> {
         let (says, hears) = mpsc::channel();
         let small = self.small.clone();
         let busy = self.is_counting.clone();
@@ -275,26 +349,14 @@ impl Boxes {
         if piece.from >= piece.to || piece.to > LIMITS[2] || piece.to - piece.from > LARGEST_PIECE {
             return Err("that is not a piece of a count".into());
         }
+        if self.own_waits.load(Ordering::SeqCst) || self.is_counting.swap(true, Ordering::SeqCst) {
+            return Ok(Told::Busy {});
+        }
         let primes = self.count_here(piece, || {
             talk.link.set_until(Instant::now() + TO_ANSWER);
             talk.say(&Told::StillCounting {}).map_err(|e| e.to_string())
         })?;
         Ok(Told::Counted { primes })
-    }
-}
-
-/// Has another box count a piece, for as long as it says that it does.
-fn ask_for(talk: &mut Talk, piece: Piece) -> Result<u64, String> {
-    let mut told = talk.ask(&Ask::Count(piece))?;
-    loop {
-        match told {
-            Told::Counted { primes } => return Ok(primes),
-            Told::StillCounting {} => {}
-            Told::No { why } => return Err(why),
-            _ => return Err("the box answered something else".into()),
-        }
-        talk.link.set_until(Instant::now() + LOST);
-        told = talk.hear().map_err(|e| e.to_string())?;
     }
 }
 

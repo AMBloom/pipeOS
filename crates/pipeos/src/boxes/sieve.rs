@@ -133,16 +133,19 @@ pub fn count(small: &mut Small, piece: Piece) -> u64 {
     );
     let (total, next) = (AtomicU64::new(0), AtomicU64::new(0));
     thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| {
-                while let Some(stretch) = usize::try_from(next.fetch_add(1, Ordering::Relaxed))
-                    .ok()
-                    .and_then(|number| stretches.get(number))
-                {
-                    total.fetch_add(count_stretch(small, *stretch), Ordering::Relaxed);
-                }
-            });
+        let work = || {
+            while let Some(stretch) = usize::try_from(next.fetch_add(1, Ordering::Relaxed))
+                .ok()
+                .and_then(|number| stretches.get(number))
+            {
+                total.fetch_add(count_stretch(small, *stretch), Ordering::Relaxed);
+            }
+        };
+        for _ in 1..workers {
+            // with fewer it takes longer, and is as right
+            let _ = thread::Builder::new().spawn_scoped(scope, work);
         }
+        work();
     });
     total.into_inner()
 }

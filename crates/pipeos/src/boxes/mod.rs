@@ -156,6 +156,8 @@ pub struct Boxes {
     counts: Mutex<Counts>,
     /// Whether this box counts a piece now.
     is_counting: Arc<AtomicBool>,
+    /// Whether a piece of its own waits for that.
+    own_waits: AtomicBool,
     /// The small primes, worked out once for every piece.
     small: Arc<Mutex<sieve::Small>>,
 }
@@ -208,6 +210,7 @@ impl Boxes {
             model: OnceLock::new(),
             counts: Mutex::default(),
             is_counting: Arc::default(),
+            own_waits: AtomicBool::default(),
             small: Arc::default(),
         });
         let run = |work: fn(&Arc<Boxes>)| {
@@ -430,7 +433,7 @@ impl Boxes {
             (state.claimed, others, strangers)
         };
         for at in others.iter().filter_map(|(_, at)| *at) {
-            self.on_a_thread(move |boxes| boxes.greet(at));
+            let _ = self.on_a_thread(move |boxes| boxes.greet(at));
         }
         // a member whose address is not known, or is not its own any more
         let missing = {
@@ -443,8 +446,8 @@ impl Boxes {
             match word {
                 Word::Here if missing => self.on_a_thread(move |boxes| boxes.greet(at)),
                 Word::Waits { .. } if claimed => self.on_a_thread(move |boxes| boxes.meet(at)),
-                _ => {}
-            }
+                _ => false,
+            };
         }
         let mut state = held(&self.state);
         state
@@ -454,10 +457,10 @@ impl Boxes {
         state.compares.retain(|(_, when)| when.elapsed() < DIGITS_LAST);
     }
 
-    fn on_a_thread(self: &Arc<Self>, work: impl FnOnce(&Boxes) -> Result<(), String> + Send + 'static) {
+    fn on_a_thread(self: &Arc<Self>, work: impl FnOnce(&Boxes) -> Result<(), String> + Send + 'static) -> bool {
         let boxes = self.clone();
         // a box that does not answer is no news: it is shown as such
-        let _ = thread::Builder::new().spawn(move || work(&boxes));
+        thread::Builder::new().spawn(move || work(&boxes)).is_ok()
     }
 
     /// Reads what `pipeosd` has.
