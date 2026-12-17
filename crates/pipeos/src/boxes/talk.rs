@@ -86,10 +86,13 @@ impl Talk {
     /// The next line. One that is not on the list is an error of the kind
     /// `InvalidData`.
     pub fn hear<T: DeserializeOwned>(&mut self) -> io::Result<T> {
+        // only what is new is looked through
+        let mut looked = 0;
         let end = loop {
-            if let Some(end) = self.held.iter().position(|byte| *byte == b'\n') {
-                break end;
+            if let Some(end) = self.held[looked..].iter().position(|byte| *byte == b'\n') {
+                break looked + end;
             }
+            looked = self.held.len();
             if self.held.len() > LONGEST {
                 return Err(io::ErrorKind::InvalidData.into());
             }

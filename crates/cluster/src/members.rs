@@ -64,6 +64,10 @@ impl Member {
     }
 }
 
+/// The highest place and count that a record may have. No real cluster comes
+/// near it; a list with more was made to do harm, and is refused.
+pub const HIGHEST: u32 = 1 << 20;
+
 /// Why the list was not changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotDone {
@@ -73,6 +77,8 @@ pub enum NotDone {
     NotAMember,
     /// Another box in the cluster has that name.
     NameTaken,
+    /// The record has been changed as often as a record may be.
+    TooOften,
 }
 
 impl fmt::Display for NotDone {
@@ -81,6 +87,7 @@ impl fmt::Display for NotDone {
             Self::Already => "that box is in the cluster already",
             Self::NotAMember => "that box is not in the cluster",
             Self::NameTaken => "another box in the cluster has that name",
+            Self::TooOften => "that box has been changed too often",
         })
     }
 }
@@ -141,7 +148,9 @@ impl Members {
         {
             return Err(NotDone::NameTaken);
         }
-        let place = self.0.values().map(|member| member.place).max().unwrap_or(0) + 1;
+        // at the highest place there may be several, and then they go by id
+        let last = self.0.values().map(|member| member.place).max().unwrap_or(0);
+        let place = last.saturating_add(1).min(HIGHEST);
         let mut member = Member {
             name: name.into(),
             renamed: 0,
@@ -152,6 +161,7 @@ impl Members {
         };
         match self.0.entry(id.into()) {
             Entry::Occupied(there) if !there.get().removed => return Err(NotDone::Already),
+            Entry::Occupied(there) if there.get().joining >= HIGHEST => return Err(NotDone::TooOften),
             Entry::Occupied(mut there) => {
                 member.joining = there.get().joining + 1;
                 there.insert(member);
@@ -177,6 +187,9 @@ impl Members {
             .get_mut(id)
             .filter(|member| !member.removed)
             .ok_or(NotDone::NotAMember)?;
+        if member.renamed >= HIGHEST {
+            return Err(NotDone::TooOften);
+        }
         member.name = name.into();
         member.renamed += 1;
         Ok(())

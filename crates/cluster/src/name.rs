@@ -100,7 +100,8 @@ impl Name {
                     .filter_map(|(id, _)| place(id))
                     .any(|other| other < my_place);
                 if listened && !earlier {
-                    self.highest += 1;
+                    // a box that says the highest number there is stops nobody
+                    self.highest = self.highest.saturating_add(1);
                     self.mine = Some(self.highest);
                 }
             }

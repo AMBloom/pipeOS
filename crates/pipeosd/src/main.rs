@@ -400,7 +400,7 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
         | Request::RenameMember { .. }
         | Request::RemoveMember { .. }
         | Request::MergeMembers { .. }
-        | Request::SharedAuthority {}
+        | Request::SharedAuthority { .. }
         | Request::TakeAuthority { .. }
         | Request::Join { .. } => health::data_volume_is_mounted(&places(settings))
             .and_then(|()| membership::answer(request, state::State::at(&settings.state_dir)))
@@ -439,6 +439,8 @@ fn about_accounts(request: &Request, settings: &Settings) -> Result<Response, St
     let accounts = accounts::Accounts::of(state::State::at(&settings.state_dir));
     match request {
         Request::FirstOwner { name, password } => {
+            // not while the box joins a cluster
+            let _one = membership::one_at_a_time();
             // through it a stranger would be an Owner of the whole cluster
             if membership::Cluster::of(state::State::at(&settings.state_dir)).has_others()? {
                 return Err("this box is in a cluster, and nobody has an account on it yet".into());

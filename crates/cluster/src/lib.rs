@@ -7,5 +7,5 @@
 mod members;
 mod name;
 
-pub use members::{Authority, Member, Members, NotDone};
+pub use members::{Authority, HIGHEST, Member, Members, NotDone};
 pub use name::{EVERY, Name, QUIET, Said};

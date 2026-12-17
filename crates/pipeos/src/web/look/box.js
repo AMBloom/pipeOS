@@ -17,7 +17,12 @@ for (const part of document.querySelectorAll('[data-live]')) {
     try {
       const answer = await fetch(part.dataset.live, { redirect: 'error' });
       const text = answer.ok ? await answer.text() : null;
-      if (text !== null && text !== last) part.innerHTML = last = text;
+      if (text !== null && text !== last) {
+        // what somebody took the tick from stays without
+        const off = [...part.querySelectorAll('input[type=checkbox]:not(:checked)')].map((box) => box.name);
+        part.innerHTML = last = text;
+        for (const box of part.querySelectorAll('input[type=checkbox]')) if (off.includes(box.name)) box.checked = false;
+      }
     } catch { /* the box is away for a moment; the next time tells */ }
   }, 2000);
 }

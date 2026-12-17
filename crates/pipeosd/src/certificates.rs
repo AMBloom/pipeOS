@@ -118,6 +118,11 @@ pub fn shared(state: &State) -> Result<SharedAuthority, String> {
     })
 }
 
+/// How far the number of an authority may be ahead of this box's: it goes up
+/// by one with each removal. One far ahead was made so that nothing later
+/// could replace it.
+const AHEAD: u64 = 1000;
+
 /// Takes the authority another member has. Two members may each have made
 /// one at the same moment: then both keep the one whose certificate is first
 /// as text, so that all come to the same. `whatever` takes it regardless, for
@@ -128,6 +133,13 @@ pub fn take(state: &State, theirs: SharedAuthority, whatever: bool) -> Result<()
     let later = kept.get(SHARED).is_none_or(|mine| {
         theirs.number > mine.number || theirs.number == mine.number && theirs.certificate < mine.authority
     });
+    if !whatever
+        && kept
+            .get(SHARED)
+            .is_some_and(|mine| theirs.number > mine.number.saturating_add(AHEAD))
+    {
+        return Err("that authority cannot be right".into());
+    }
     if later || whatever {
         replace(&mut kept, theirs)?;
         write(state, &kept)?;

@@ -222,11 +222,17 @@ pub enum Request {
     },
     /// Take in another member's copy of the list.
     MergeMembers {
+        /// The id of the box it came from.
+        from: String,
         /// It.
         members: cluster::Members,
     },
-    /// The authority for `pipeos.local`, to hand to another member.
-    SharedAuthority {},
+    /// The authority for `pipeos.local`, to hand to another member. It is
+    /// refused when that box is not one at this moment.
+    SharedAuthority {
+        /// The id of the box it is for.
+        to: String,
+    },
     /// Take another member's authority, if it is later than this box's.
     TakeAuthority {
         /// It.

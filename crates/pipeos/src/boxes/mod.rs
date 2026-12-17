@@ -12,7 +12,7 @@ mod talk;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -41,10 +41,20 @@ const DIGITS_LAST: Duration = Duration::from_secs(10 * 60);
 /// digits with a box that waits.
 const MOST_WAITING: usize = 16;
 
-/// Links from one address in a minute when it is not a member's, and all
-/// that are served at once.
+/// Links from one address in a minute when it is not a member's; all that are
+/// served at once; those of them that are kept for members; and one
+/// address's.
 const STRANGER_LINKS: u32 = 30;
 const LINKS: usize = 32;
+const FOR_MEMBERS: usize = 12;
+const LINKS_EACH: usize = 6;
+
+/// How often a box that waits begins to work out digits while they last, and
+/// how often for one address. Whoever opens the link knows the digits first
+/// and could go on until they are the ones it wants, so this is what its
+/// chance is: so many in a million.
+const COMPARES: usize = 32;
+const COMPARES_EACH: usize = 4;
 
 /// How long a box that waits listens before it answers for `pipeos.local`.
 const LISTEN_FIRST: Duration = Duration::from_secs(5);
@@ -106,8 +116,18 @@ struct State {
     peers: BTreeMap<String, Peer>,
     waiting: BTreeMap<String, Waiting>,
     /// The boxes that worked out digits with this one while it waits.
-    askers: Vec<(KnownBy, u32, Instant)>,
+    askers: Vec<Asker>,
+    /// Each time digits were begun, and for which address.
+    compares: Vec<(Ipv4Addr, Instant)>,
     well: Option<bool>,
+}
+
+#[derive(Debug)]
+struct Asker {
+    at: Ipv4Addr,
+    known_by: KnownBy,
+    digits: u32,
+    when: Instant,
 }
 
 /// This box among the others.
@@ -119,7 +139,11 @@ pub struct Boxes {
     began: Instant,
     around: Around,
     state: Mutex<State>,
-    links: Mutex<(Limit, usize)>,
+    links: Mutex<(Limit, BTreeMap<Ipv4Addr, usize>)>,
+    /// Held while the list is asked for or changed, until the answer is taken
+    /// in, so that an older answer never replaces a newer one.
+    asking: Mutex<()>,
+    model: OnceLock<String>,
 }
 
 impl Boxes {
@@ -154,9 +178,12 @@ impl Boxes {
                 peers: BTreeMap::new(),
                 waiting: BTreeMap::new(),
                 askers: Vec::new(),
+                compares: Vec::new(),
                 well: None,
             }),
-            links: Mutex::new((Limit::new(STRANGER_LINKS), 0)),
+            links: Mutex::new((Limit::new(STRANGER_LINKS), BTreeMap::new())),
+            asking: Mutex::default(),
+            model: OnceLock::new(),
         });
         let run = |work: fn(&Arc<Boxes>)| {
             let boxes = boxes.clone();
@@ -253,8 +280,8 @@ impl Boxes {
         state
             .askers
             .iter()
-            .filter(|asker| asker.2.elapsed() < DIGITS_LAST)
-            .map(|asker| asker.1)
+            .filter(|asker| asker.when.elapsed() < DIGITS_LAST)
+            .map(|asker| asker.digits)
             .collect()
     }
 
@@ -296,7 +323,7 @@ impl Boxes {
         };
         let keys = Authority { ed25519, ml_dsa_87 };
         self.change(&Request::AddMember { name, keys })?;
-        let told = self.authority().and_then(|authority| {
+        let told = self.authority_for(&new.id).and_then(|authority| {
             let members = held(&self.state).members.clone();
             talk.ask(&Ask::Join { members, authority })
         });
@@ -325,6 +352,16 @@ impl Boxes {
     pub fn remove(&self, id: &str) -> Result<(), String> {
         let at = held(&self.state).peers.get(id).map(|peer| peer.at);
         self.change(&Request::RemoveMember { id: id.into() })?;
+        // the others first, so that there is nobody left who would listen to it
+        let others: Vec<Ipv4Addr> = {
+            let state = held(&self.state);
+            let up = state.peers.iter().filter(|(_, peer)| peer.heard.elapsed() < QUIET);
+            up.filter(|(other, _)| *other != id).map(|(_, peer)| peer.at).collect()
+        };
+        for other in others {
+            // one that cannot be reached hears it when it is back
+            let _ = self.greet(other);
+        }
         if let Some(at) = at {
             let only = |who: &KnownBy| who.id() == id;
             if let Ok(mut talk) = self.open(at, only) {
@@ -387,7 +424,8 @@ impl Boxes {
         state
             .waiting
             .retain(|_, one| one.seen.elapsed() < 4 * EVERY && one.began.elapsed() < DIGITS_LAST);
-        state.askers.retain(|asker| asker.2.elapsed() < DIGITS_LAST);
+        state.askers.retain(|asker| asker.when.elapsed() < DIGITS_LAST);
+        state.compares.retain(|(_, when)| when.elapsed() < DIGITS_LAST);
     }
 
     fn on_a_thread(self: &Arc<Self>, work: impl FnOnce(&Boxes) -> Result<(), String> + Send + 'static) {
@@ -404,7 +442,7 @@ impl Boxes {
         let Response::Name { name } = self.door.ask(&Request::Name {})? else {
             return Err(NOT_AN_ANSWER.into());
         };
-        self.take_in(&self.door.ask(&Request::Cluster {})?)?;
+        self.change(&Request::Cluster {})?;
         let mut state = held(&self.state);
         state.claimed = !accounts.is_empty();
         state.box_name = name;
@@ -414,6 +452,7 @@ impl Boxes {
 
     /// Has the list or the authority changed, and knows how they are then.
     fn change(&self, request: &Request) -> Result<(), String> {
+        let _one = held(&self.asking);
         self.take_in(&self.door.ask(request)?)
     }
 
@@ -474,8 +513,9 @@ impl Boxes {
         }
     }
 
-    fn authority(&self) -> Result<door::SharedAuthority, String> {
-        match self.door.ask(&Request::SharedAuthority {})? {
+    /// The authority, for another member.
+    fn authority_for(&self, id: &str) -> Result<door::SharedAuthority, String> {
+        match self.door.ask(&Request::SharedAuthority { to: id.into() })? {
             Response::SharedAuthority { authority } => Ok(authority),
             _ => Err(NOT_AN_ANSWER.into()),
         }
@@ -516,7 +556,10 @@ impl Boxes {
     /// Takes in what a member said about itself.
     fn heard(&self, from: &str, at: Ipv4Addr, here: Here) -> Result<(), String> {
         if here.members != held(&self.state).members {
-            self.change(&Request::MergeMembers { members: here.members })?;
+            self.change(&Request::MergeMembers {
+                from: from.into(),
+                members: here.members,
+            })?;
         }
         let now = self.began.elapsed();
         let mut state = held(&self.state);
@@ -586,20 +629,45 @@ impl Boxes {
             let a_member = held(&self.state).peers.values().any(|peer| peer.at == from);
             {
                 let mut links = held(&self.links);
-                if links.1 >= LINKS || !a_member && !links.0.allows(IpAddr::V4(from)) {
+                let all: usize = links.1.values().sum();
+                let room = if a_member { LINKS } else { LINKS - FOR_MEMBERS };
+                let its = links.1.get(&from).copied().unwrap_or(0);
+                if all >= room || its >= LINKS_EACH || !a_member && !links.0.allows(IpAddr::V4(from)) {
                     continue;
                 }
-                links.1 += 1;
+                links.1.insert(from, its + 1);
             }
             let boxes = self.clone();
             let served = thread::Builder::new().spawn(move || {
                 let _ = boxes.converse(stream, from);
-                held(&boxes.links).1 -= 1;
+                boxes.link_ended(from);
             });
             if served.is_err() {
-                held(&self.links).1 -= 1;
+                self.link_ended(from);
             }
         }
+    }
+
+    fn link_ended(&self, from: Ipv4Addr) {
+        let mut links = held(&self.links);
+        let left = links.1.get(&from).map_or(0, |its| its.saturating_sub(1));
+        if left == 0 {
+            links.1.remove(&from);
+        } else {
+            links.1.insert(from, left);
+        }
+    }
+
+    /// Whether digits may be begun once more, which counts as a time.
+    fn may_compare(&self, from: Ipv4Addr) -> Result<(), String> {
+        let mut state = held(&self.state);
+        state.compares.retain(|(_, when)| when.elapsed() < DIGITS_LAST);
+        let its = state.compares.iter().filter(|(at, _)| *at == from).count();
+        if state.compares.len() >= COMPARES || its >= COMPARES_EACH {
+            return Err("this box has been asked too often, try again in ten minutes".into());
+        }
+        state.compares.push((from, Instant::now()));
+        Ok(())
     }
 
     /// Whether this box waits to be accepted.
@@ -616,7 +684,7 @@ impl Boxes {
         let listed = held(&self.state).members.clone();
         let is_listed = |who: &KnownBy| listed.all().any(|(id, _)| id == who.id());
         let mut talk = Talk::over(Link::accept(&self.me, stream, |who| waits || is_listed(who))?);
-        let from_a_member = listed.get(&talk.link.peer().id()).is_some();
+        let peer = talk.link.peer().id();
         // the digits being worked out on this link
         let mut comparing: Option<(String, String)> = None;
         loop {
@@ -630,8 +698,9 @@ impl Boxes {
                 Err(_) => return Ok(()),
             };
             let told = self.told(ask, &talk.link, from, &mut comparing);
-            // anyone else has had all the time there is
-            if from_a_member {
+            // anyone else has had all the time there is, and so has a member
+            // that was removed meanwhile
+            if held(&self.state).members.get(&peer).is_some() {
                 talk.link.set_until(Instant::now() + TO_ANSWER);
             }
             talk.say(&told.unwrap_or_else(|why| Told::No { why }))?;
@@ -665,14 +734,19 @@ impl Boxes {
                 version: String::new(),
                 well: None,
             })),
-            Ask::Authority {} if member => Ok(Told::Authority(self.authority()?)),
+            Ask::Authority {} if member => Ok(Told::Authority(self.authority_for(&id)?)),
             Ask::Compare { commitment } if self.waits() => {
+                self.may_compare(from)?;
                 let number = password::token().map_err(|e| e.to_string())?;
                 *comparing = Some((commitment, number.clone()));
-                let model = match self.door.ask(&Request::HardwareFacts {}) {
-                    Ok(Response::HardwareFacts { model: Some(model), .. }) => model,
-                    _ => "A box".into(),
-                };
+                // read once: whoever asks is a stranger
+                let model = self
+                    .model
+                    .get_or_init(|| match self.door.ask(&Request::HardwareFacts {}) {
+                        Ok(Response::HardwareFacts { model: Some(model), .. }) => model,
+                        _ => "A box".into(),
+                    });
+                let model = model.clone();
                 Ok(Told::Number { number, model })
             }
             Ask::Reveal { number } if self.waits() => {
@@ -683,13 +757,19 @@ impl Boxes {
                 let digits = talk::digits(&link.tied(), &peer, &self.me.known_by(), (&number, &mine));
                 {
                     let mut state = held(&self.state);
+                    // one for each address: keys cost nothing to make
                     state
                         .askers
-                        .retain(|asker| asker.0 != peer && asker.2.elapsed() < DIGITS_LAST);
+                        .retain(|asker| asker.at != from && asker.when.elapsed() < DIGITS_LAST);
                     if state.askers.len() >= MOST_WAITING {
                         return Err("too many boxes have asked this one".into());
                     }
-                    state.askers.push((peer, digits, Instant::now()));
+                    state.askers.push(Asker {
+                        at: from,
+                        known_by: peer,
+                        digits,
+                        when: Instant::now(),
+                    });
                 }
                 let _ = self.door.ask(&Request::ShowDigits { digits });
                 Ok(Told::Compared {})
@@ -698,7 +778,7 @@ impl Boxes {
                 let met = held(&self.state)
                     .askers
                     .iter()
-                    .any(|asker| asker.0 == peer && asker.2.elapsed() < DIGITS_LAST);
+                    .any(|asker| asker.known_by == peer && asker.when.elapsed() < DIGITS_LAST);
                 if !met || members.get(&id).is_none() {
                     return Err("this box has not worked out its digits with that one".into());
                 }

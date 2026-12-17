@@ -4,9 +4,9 @@
 //! Every record is checked before it is kept: a box's id is worked out from
 //! its two keys, so a record that names somebody else's keys is not one.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use cluster::{Authority, Members};
+use cluster::{Authority, HIGHEST, Members};
 use crypto::password::{hex, unhex};
 use crypto::tls::{Identity, KnownBy};
 use crypto::{SEED_LEN, SigningKey};
@@ -35,8 +35,17 @@ pub struct Cluster(State);
 /// One change at a time: each reads all of it and writes all of it.
 static CHANGING: Mutex<()> = Mutex::new(());
 
+/// Held over everything that is about who is in the cluster and who may have
+/// the authority, from the question to the last thing written: so a box gets
+/// no authority while it is being removed, and is not claimed while it joins.
+pub fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Carries out a request that is about the cluster.
 pub fn answer(request: &Request, state: State) -> Result<Response, String> {
+    let _one = one_at_a_time();
     let cluster = Cluster(state);
     match request {
         Request::Identity {} => {
@@ -46,7 +55,10 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
                 ml_dsa_87: Secret::new(saved.ml_dsa_87),
             });
         }
-        Request::SharedAuthority {} => {
+        Request::SharedAuthority { to } => {
+            if cluster.change(|_, _| Ok(()))?.members.get(to).is_none() {
+                return Err("that box is not in the cluster".into());
+            }
             let authority = certificates::shared(&cluster.0)?;
             return Ok(Response::SharedAuthority { authority });
         }
@@ -54,7 +66,7 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
             let id = id_of(keys).ok_or("those are not a box's keys")?;
             state::check_name(name)?;
             cluster.change(|_, members| {
-                if members.all().count() >= MOST {
+                if members.all().count() >= MOST && !members.was_removed(&id) {
                     return Err("the list of boxes is full".into());
                 }
                 members.add(&id, name, keys.clone()).map_err(|e| e.to_string())
@@ -69,32 +81,48 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
                 if me == id {
                     return Err("remove this box from the page of another one".into());
                 }
-                members.remove(id).map_err(|e| e.to_string())
+                members.remove(id).map_err(|e| e.to_string())?;
+                // the box that is gone still has the old one's key. First the
+                // new one: if it fails, the box is still there to be removed
+                certificates::renew(&cluster.0)
             })?;
-            // the box that is gone still has the old one's key
-            certificates::renew(&cluster.0)?;
         }
-        Request::MergeMembers { members } => {
-            check(members)?;
-            let mut out = false;
-            cluster.change(|me, mine| {
-                mine.merge(members.clone());
-                if mine.was_removed(me) {
-                    *mine = Members::default();
-                    out = true;
-                }
-                Ok(())
-            })?;
-            if out {
-                certificates::renew(&cluster.0)?;
-                eprintln!("pipeosd: this box was removed from its cluster, and is by itself again");
-            }
-        }
+        Request::MergeMembers { from, members } => merge(&cluster, from, members)?,
         Request::TakeAuthority { authority } => certificates::take(&cluster.0, authority.clone(), false)?,
         Request::Join { members, authority } => cluster.join(members, authority)?,
         _ => {}
     }
     cluster.now()
+}
+
+/// Takes in the list that the box `from` sent.
+fn merge(cluster: &Cluster, from: &str, theirs: &Members) -> Result<(), String> {
+    check(theirs)?;
+    cluster.change(|me, mine| {
+        let joined = |members: &Members, id: &str| members.all().find(|(one, _)| *one == id).map(|(_, m)| m.joining);
+        // a box that was removed could say that it joined again since. That
+        // is for the box to tell that let it in again
+        if from != me && joined(theirs, from) > joined(mine, from) {
+            return Err("a box cannot say of itself that it joined again".into());
+        }
+        let before = mine.clone();
+        mine.merge(theirs.clone());
+        check(mine)?;
+        let removed = mine
+            .all()
+            .any(|(id, _)| mine.was_removed(id) && before.get(id).is_some());
+        if removed {
+            // every box counts on from its own, so that none is left with one
+            // the removed box knows; then they settle on one of the new
+            certificates::renew(&cluster.0)?;
+        }
+        if mine.was_removed(me) {
+            *mine = Members::default();
+            eprintln!("pipeosd: this box was removed from its cluster, and is by itself again");
+        }
+        Ok(())
+    })?;
+    Ok(())
 }
 
 impl Cluster {
@@ -182,9 +210,11 @@ impl Cluster {
                 return Err("that list is not of a cluster with this box in it".into());
             }
             *mine = theirs.clone();
-            Ok(())
+            // before the list is saved: a box that has the list and an
+            // authority of its own could pass that on to all the others
+            certificates::take(&self.0, authority.clone(), true)
         })?;
-        certificates::take(&self.0, authority.clone(), true)
+        Ok(())
     }
 }
 
@@ -229,8 +259,7 @@ fn check(members: &Members) -> Result<(), String> {
     }
     for (id, member) in members.all() {
         state::check_name(&member.name)?;
-        // room to count up from, for every later change
-        let sane = member.place < 1 << 20 && member.joining < 1 << 20 && member.renamed < 1 << 20;
+        let sane = member.place.max(member.joining).max(member.renamed) <= HIGHEST;
         if !sane || id_of(&member.authority).as_deref() != Some(id) {
             return Err("that list of boxes has a record that cannot be right".into());
         }
@@ -293,7 +322,14 @@ mod tests {
             name: "kitchen".into(),
         };
         let (_, members, _) = ask(&one, &rename).unwrap();
-        ask(&two, &Request::MergeMembers { members }).unwrap();
+        ask(
+            &two,
+            &Request::MergeMembers {
+                from: ask(&one, &Request::Cluster {}).unwrap().0,
+                members,
+            },
+        )
+        .unwrap();
         assert_eq!(two.read(&NAME).unwrap().unwrap(), "kitchen", "renamed from another box");
         assert!(Cluster::of(two).name_this_box("desk").is_err(), "taken");
     }
@@ -305,7 +341,19 @@ mod tests {
         let (_, members, number) = ask(&one, &Request::RemoveMember { id: id.clone() }).unwrap();
         assert!(number.starts_with("1-"));
         assert_ne!(authority(&one).certificate, before.certificate);
-        let (me, left, _) = ask(&two, &Request::MergeMembers { members }).unwrap();
+        assert!(answer(&Request::SharedAuthority { to: id.clone() }, one.clone()).is_err());
+        // it says that it joined again, to a box that has not heard yet
+        let (_, mut again, _) = ask(&two, &Request::Cluster {}).unwrap();
+        let keys = again.get(&id).unwrap().authority.clone();
+        again.remove(&id).unwrap();
+        again.add(&id, "box-2", keys).unwrap();
+        let claim = Request::MergeMembers {
+            from: id.clone(),
+            members: again,
+        };
+        assert!(ask(&one, &claim).is_err());
+        let from = ask(&one, &Request::Cluster {}).unwrap().0;
+        let (me, left, _) = ask(&two, &Request::MergeMembers { from, members }).unwrap();
         assert_eq!((me, left.now().len()), (id, 1));
         assert_ne!(authority(&two).certificate, authority(&one).certificate);
     }
@@ -317,6 +365,6 @@ mod tests {
         let mut forged = serde_json::to_value(&members).unwrap();
         forged[&id]["authority"] = forged[&me]["authority"].clone();
         let members = serde_json::from_value(forged).unwrap();
-        assert!(ask(&two, &Request::MergeMembers { members }).is_err());
+        assert!(ask(&two, &Request::MergeMembers { from: me, members }).is_err());
     }
 }
