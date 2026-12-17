@@ -7,6 +7,24 @@ if (menu) {
   });
 }
 
+// What this device's clock says, for a box whose own is wrong.
+for (const form of document.querySelectorAll('form[data-clock]')) {
+  form.addEventListener('submit', () => { form.elements.seconds.value = Math.floor(Date.now() / 1000); });
+}
+
+// A box that restarts: when it has been away and is there again, so is this
+// page's next one.
+if (document.querySelector('[data-restarts]')) {
+  const began = Date.now();
+  let away = false;
+  setInterval(async () => {
+    try {
+      await fetch('/box.css', { cache: 'no-store', signal: AbortSignal.timeout(2500) });
+      if (away || Date.now() - began > 180000) location.href = '/updates';
+    } catch { away = true; }
+  }, 3000);
+}
+
 // A form with data-sure is asked about before it is sent.
 document.addEventListener('submit', (event) => {
   const form = event.target;

@@ -985,6 +985,10 @@ fn try_other_slot(file: Option<&Path>, settings: &Settings) -> Result<(release::
     let path = boot::copy_path(&settings.data_volume);
     let mut words = boot::read_copy(&path).unwrap_or_else(|| boot::Words::settled(stick.started.slot));
     may_try_other_slot(&words, &stick)?;
+    // the restart would cut it off
+    if let Some(job) = jobs::running() {
+        return Err(format!("the job {job} is running; wait for it to finish"));
+    }
     let save = |words: &boot::Words| {
         boot::write_copy(&path, words).map_err(|e| format!("the slot to try could not be saved: {e}"))
     };
