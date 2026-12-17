@@ -60,7 +60,7 @@ while read -r method path who; do
         refused=no
         { [ "$got" = 403 ] || { [ "$got" = 303 ] && grep -qi '^location: /sign-in' "$t/head"; }; } && refused=yes
         want=yes
-        case $who:$person in anyone:*|viewer:ada|viewer:ben) want=no ;; esac
+        case $who:$person in anyone:*|viewer:ada|viewer:ben|reviewer:ben) want=no ;; esac
         [ "$refused" = "$want" ] || wrong="$wrong $method $path as $person: $got;"
     done
 done < "$t/table"

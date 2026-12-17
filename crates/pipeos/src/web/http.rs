@@ -17,7 +17,8 @@ pub struct Asked {
     /// Without what follows a question mark.
     pub path: String,
     headers: BTreeMap<String, String>,
-    /// What was typed, by the name of its field.
+    /// What was typed, by the name of its field; for a GET, what follows the
+    /// question mark.
     pub form: BTreeMap<String, String>,
 }
 
@@ -55,7 +56,9 @@ impl Asked {
             more(from, &mut body)?;
         }
         body.truncate(length);
-        asked.form = form(&body).ok_or(Some(400))?;
+        if asked.method != "GET" {
+            asked.form = form(&body).ok_or(Some(400))?;
+        }
         Ok(asked)
     }
 
@@ -82,11 +85,16 @@ impl Asked {
                 return None;
             }
         }
+        let (path, after) = target.split_once('?').unwrap_or((target, ""));
         Some(Asked {
             method: method.into(),
-            path: target.split('?').next()?.into(),
+            path: path.into(),
             headers,
-            form: BTreeMap::new(),
+            form: if method == "GET" {
+                form(after.as_bytes())?
+            } else {
+                BTreeMap::new()
+            },
         })
     }
 

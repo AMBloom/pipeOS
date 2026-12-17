@@ -9,6 +9,7 @@ mod boxes;
 mod guard;
 mod html;
 mod http;
+mod jobs;
 mod pages;
 mod routes;
 mod updates;
@@ -314,7 +315,7 @@ impl Web {
         if !routes::who_may(&asked.method, &asked.path).includes(who.map(|who| who.role)) {
             return match who {
                 None => Answer::go_to("/sign-in"),
-                Some(_) => pages::sorry(403, "Only an Owner of this box may open that."),
+                Some(_) => pages::sorry(403, "Your role on this box does not open that. Ask an Owner."),
             };
         }
         // a password is tried on these, by someone signed in too

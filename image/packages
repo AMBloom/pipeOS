@@ -31,6 +31,8 @@ nvme-cli
 doas
 tpm2-tools
 openssh
+# schedules are in local time, also across a daylight-saving change (#386)
+tzdata
 
 # the toolbox (docs/core.md section 6): shell and text
 bash

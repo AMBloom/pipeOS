@@ -32,6 +32,7 @@ pub fn icon(name: &str, class: &str) -> String {
         "yes" => "M5 12.500l4.500 4.500L19 7",
         "no" => "M6 6l12 12M18 6L6 18",
         "world" => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c-5 5-5 13 0 18M12 3c5 5 5 13 0 18",
+        "file" => "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
         "menu" => "M4 7h16M4 12h16M4 17h16",
         _ => "",
     };
@@ -60,6 +61,15 @@ pub fn row(icon: &str, name: &str, second: &str, end: &str) -> String {
     };
     format!(
         r#"<li><div class="row">{icon}<span class="text"><b>{}</b>{second}</span>{end}</div></li>"#,
+        esc(name)
+    )
+}
+
+/// A row that is a link, whole.
+pub fn page_link(icon: &str, name: &str, to: &str) -> String {
+    format!(
+        r#"<li><a class="row" href="{}">{icon}<span class="text"><b>{}</b></span></a></li>"#,
+        esc(to),
         esc(name)
     )
 }
@@ -128,6 +138,8 @@ pub fn alone(title: &str, step: Option<(usize, usize)>, body: &str) -> String {
 const PAGES: &[(&str, &str, &str)] = &[
     ("/", "Home", "home"),
     (CLUSTER, "Cluster", "boxes"),
+    ("/jobs", "Jobs", "clock"),
+    ("/results", "Results", "file"),
     ("/updates", "Updates", "down"),
     ("/users", "Users", "person"),
 ];

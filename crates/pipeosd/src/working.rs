@@ -170,6 +170,21 @@ impl Working {
         }
     }
 
+    /// The last lines of a job's history, the latest first.
+    pub fn last_of_history(&self, job: &str, most: usize) -> Vec<String> {
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = self.fill_once(&mut known);
+        let text = fs::read_to_string(self.memory.join("history").join(job)).unwrap_or_default();
+        text.lines().rev().take(most).map(Into::into).collect()
+    }
+
+    /// Forgets a job's history: from the stick too, when it is next written.
+    pub fn forget_history(&self, job: &str) {
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = self.fill_once(&mut known);
+        let _ = fs::remove_file(self.memory.join("history").join(job));
+    }
+
     /// Adds a line to a job's history, in memory.
     pub fn add_to_history(&self, job: &str, line: &str) -> Result<(), String> {
         let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);

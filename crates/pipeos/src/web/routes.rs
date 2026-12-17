@@ -12,11 +12,13 @@ pub enum Who {
     Anyone,
     /// Anyone who is signed in.
     Viewer,
+    /// Whoever looks at results before others do: a Reviewer or an Owner.
+    Reviewer,
     /// An Owner.
     Owner,
 }
 
-use Who::{Anyone, Owner, Viewer};
+use Who::{Anyone, Owner, Reviewer, Viewer};
 
 /// Every path there is.
 pub const TABLE: &[(&str, &str, Who)] = &[
@@ -41,6 +43,17 @@ pub const TABLE: &[(&str, &str, Who)] = &[
     ("POST", "/cluster/remove", Owner),
     ("POST", "/cluster/count", Owner),
     ("POST", "/cluster/count/stop", Owner),
+    ("GET", "/jobs", Owner),
+    ("GET", "/jobs/one", Owner),
+    ("POST", "/jobs/save", Owner),
+    ("POST", "/jobs/run", Owner),
+    ("POST", "/jobs/trust", Owner),
+    ("POST", "/jobs/remove", Owner),
+    ("GET", "/results", Viewer),
+    ("GET", "/results/file", Viewer),
+    ("GET", "/results/waiting", Reviewer),
+    ("POST", "/results/approve", Reviewer),
+    ("POST", "/results/reject", Reviewer),
     ("GET", "/updates", Viewer),
     ("GET", "/updates/back", Owner),
     ("POST", "/updates/back", Owner),
@@ -71,6 +84,7 @@ impl Who {
         match self {
             Who::Anyone => true,
             Who::Viewer => role.is_some(),
+            Who::Reviewer => matches!(role, Some(Role::Owner | Role::Reviewer)),
             Who::Owner => role == Some(Role::Owner),
         }
     }

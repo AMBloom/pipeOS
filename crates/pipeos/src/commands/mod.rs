@@ -15,8 +15,9 @@ use door::{Request, Response};
 /// How many words a command takes after its name.
 pub fn takes(command: &str) -> usize {
     match command {
+        "schedule" => 4,
         "set-job" | "dashboard" => 2,
-        "name" | "update" | "run-job" | "set-clock" | "updates" | "look" | "make-stick" => 1,
+        "remove-job" | "name" | "update" | "run-job" | "set-clock" | "updates" | "look" | "make-stick" => 1,
         _ => 0,
     }
 }
@@ -67,6 +68,13 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
             };
             jobs::set(socket, job, &file)
         }
+        "jobs" => jobs::list(socket),
+        "schedule" => {
+            let job = needs("the job's name")?;
+            let words: Vec<String> = given.collect();
+            jobs::schedule(socket, job, jobs::when(&words)?)
+        }
+        "remove-job" => jobs::remove(socket, needs("the job's name")?),
         "run-job" => jobs::run(socket, needs("the job's name")?),
         "installer" => Ok(crate::install::ask(socket)),
         "sticks" => sticks::list(socket),

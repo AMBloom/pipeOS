@@ -103,6 +103,16 @@ impl Web {
                 self.boxes.stop_count();
                 Ok(self.cluster_changed(who, Ok(())))
             }
+            ("GET", "/jobs", Some(who)) => self.jobs(who, ""),
+            ("GET", "/jobs/one", Some(who)) => self.one_job(who, asked.typed("job"), ""),
+            ("POST", "/jobs/save", Some(who)) => self.save_job(who, asked),
+            ("POST", "/jobs/run", Some(who)) => self.run_job(who, asked.typed("job")),
+            ("POST", "/jobs/trust", Some(who)) => self.trust_job(who, asked),
+            ("POST", "/jobs/remove", Some(who)) => self.remove_job(who, asked.typed("job")),
+            ("GET", "/results", Some(who)) => self.results(who, ""),
+            ("GET", "/results/file", Some(who)) => self.result_file(who, "published", asked),
+            ("GET", "/results/waiting", Some(who)) => self.result_file(who, "held", asked),
+            ("POST", "/results/approve" | "/results/reject", Some(who)) => self.decide(who, asked),
             ("GET", "/updates", Some(who)) => self.updates(who, ""),
             ("GET", "/updates/back", Some(who)) => self.before_going_back(who),
             ("POST", "/updates/back", Some(who)) => self.go_back(who, asked.typed("version")),

@@ -12,6 +12,12 @@ for (const form of document.querySelectorAll('form[data-clock]')) {
   form.addEventListener('submit', () => { form.elements.seconds.value = Math.floor(Date.now() / 1000); });
 }
 
+// A new schedule is in this device's time zone, until somebody types another.
+for (const form of document.querySelectorAll('form[data-zone]')) {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (zone) form.elements.zone.value = zone;
+}
+
 // A box that restarts: when it has been away and is there again, so is this
 // page's next one.
 if (document.querySelector('[data-restarts]')) {
