@@ -581,29 +581,43 @@ fn with_jobs<T>(job: &str, settings: &Settings, work: impl FnOnce(&Path) -> Resu
 /// Runs each job when its time comes, for as long as the box is on. Not by
 /// a clock that cannot be right.
 fn run_jobs_on_time(settings: &Arc<Settings>) {
+    /// How long a job that could not be started is left alone.
+    const AGAIN: Duration = Duration::from_secs(10 * 60);
     let mut said = String::new();
+    let failed: Arc<std::sync::Mutex<std::collections::BTreeMap<String, std::time::Instant>>> = Arc::default();
     loop {
         thread::sleep(Duration::from_secs(5));
         let due = health::data_volume_is_mounted(&places(settings)).and_then(|()| {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-            let due = jobs::due(&settings.data_volume, now.map_or(0, |now| now.as_secs()))?;
-            if due.is_empty() {
+            let (due, ahead) = jobs::due(&settings.data_volume, now.map_or(0, |now| now.as_secs()))?;
+            if due.is_empty() && ahead.is_empty() {
                 return Ok(due);
             }
-            match clock::look(&settings.state_dir).wrong {
-                Some(why) => Err(format!("jobs wait, because the clock is wrong: {why}")),
-                None => Ok(due),
+            if let Some(why) = clock::look(&settings.state_dir).wrong {
+                return Err(format!("jobs wait, because the clock is wrong: {why}"));
             }
+            // the clock was ahead once: from now on they run by this one
+            for job in ahead {
+                jobs::begin_now(&settings.data_volume, &job)?;
+            }
+            let mut failed = failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            failed.retain(|_, at| at.elapsed() < AGAIN);
+            Ok(due.into_iter().filter(|job| !failed.contains_key(job)).collect())
         });
         match due {
             Ok(due) => {
                 said.clear();
                 for job in due {
-                    let settings = Arc::clone(settings);
+                    let (settings, failed) = (Arc::clone(settings), Arc::clone(&failed));
                     let run = move || match carry_out(&Request::RunJob { job: job.clone() }, &settings) {
                         Response::JobRan { code: Some(0), .. } => {}
                         Response::JobRan { .. } => eprintln!("pipeosd: the job {job} ran and did not work"),
-                        Response::Refused { reason } => eprintln!("pipeosd: the job {job}: {reason}"),
+                        Response::Refused { reason } => {
+                            // it may not have started at all, and would be due again at once
+                            eprintln!("pipeosd: the job {job}: {reason}");
+                            let mut failed = failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                            failed.insert(job, std::time::Instant::now());
+                        }
                         _ => {}
                     };
                     if let Err(e) = thread::Builder::new().spawn(run) {

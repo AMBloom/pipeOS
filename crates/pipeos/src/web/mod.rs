@@ -90,6 +90,8 @@ struct Web {
     /// How many passwords are being looked at.
     looking: Mutex<usize>,
     health: Mutex<Option<(Instant, Result<(), String>)>>,
+    /// Held by each result file that is on its way to a browser.
+    sending: Arc<()>,
 }
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -111,6 +113,7 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
         open: Mutex::default(),
         looking: Mutex::default(),
         health: Mutex::default(),
+        sending: Arc::default(),
     });
     let mut said = String::new();
     while let Err(why) = web.show_certificates() {

@@ -39,8 +39,10 @@ pub fn folder(data: &Path) -> PathBuf {
 /// many files there were.
 pub fn gather(data: &Path, job: &str, run: u64, from: &Path, user: u32, trusted: bool) -> Result<usize, String> {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-    let names = left(from, user)?;
-    if names.is_empty() {
+    // each opened once, and looked at and copied through that one opening:
+    // something of the job's may have outlived it and swap a name meanwhile
+    let files = left(from, user)?;
+    if files.is_empty() {
         return Ok(0);
     }
     let results = folder(data);
@@ -60,10 +62,15 @@ pub fn gather(data: &Path, job: &str, run: u64, from: &Path, user: u32, trusted:
         let making = results.join(".making");
         remove(&making)?;
         open(&making)?;
-        for name in &names {
+        // a file may have grown since it was measured
+        let mut room = MOST_BYTES;
+        for (name, opened) in &files {
             let to = making.join(name);
             let mut file = OpenOptions::new().write(true).create_new(true).mode(0o640).open(&to)?;
-            io::copy(&mut File::open(from.join(name))?.take(MOST_BYTES), &mut file)?;
+            room -= io::copy(&mut opened.take(room + 1), &mut file)?.min(room + 1);
+            if room == 0 {
+                return Err(io::Error::other(format!("more than {} MB", MOST_BYTES / 1024 / 1024)));
+            }
             chown(&to, Some(0), Some(group))?;
             file.sync_all()?;
         }
@@ -72,26 +79,33 @@ pub fn gather(data: &Path, job: &str, run: u64, from: &Path, user: u32, trusted:
         File::open(side.join(job))?.sync_all()
     };
     copy().map_err(failed)?;
-    Ok(names.len())
+    Ok(files.len())
 }
 
-/// The files a run left: plain ones, of its own, with names that can be
-/// shown. Anything else refuses the whole of it.
-fn left(from: &Path, user: u32) -> Result<Vec<String>, String> {
+/// The files a run left, each opened: plain ones, of its own, with names
+/// that can be shown. Anything else refuses the whole of it.
+fn left(from: &Path, user: u32) -> Result<Vec<(String, File)>, String> {
     let failed = |e: io::Error| format!("what it left cannot be read: {e}");
     let (mut names, mut bytes) = (Vec::new(), 0);
     for entry in fs::read_dir(from).map_err(failed)? {
         let entry = entry.map_err(failed)?;
-        let found = fs::symlink_metadata(entry.path()).map_err(failed)?;
         let name = entry.file_name().into_string().unwrap_or_default();
         if !is_a_file_name(&name) {
             return Err("it left a file with a name this box does not take".into());
         }
+        // a link is not followed, and a pipe is not waited for
+        let opened = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(entry.path());
+        let not_plain = || "it left something that is not a plain file of its own".to_string();
+        let opened = opened.map_err(|_| not_plain())?;
+        let found = opened.metadata().map_err(failed)?;
         if !found.is_file() || found.uid() != user || found.nlink() != 1 {
-            return Err(format!("it left {name}, which is not a plain file"));
+            return Err(not_plain());
         }
         bytes += found.len();
-        names.push(name);
+        names.push((name, opened));
         if names.len() > MOST_FILES || bytes > MOST_BYTES {
             return Err(format!(
                 "it left more than {MOST_FILES} files or {} MB",
@@ -99,12 +113,16 @@ fn left(from: &Path, user: u32) -> Result<Vec<String>, String> {
             ));
         }
     }
-    names.sort();
+    names.sort_by(|one, other| one.0.cmp(&other.0));
     Ok(names)
 }
 
 fn is_a_file_name(name: &str) -> bool {
-    (1..=100).contains(&name.len()) && !name.starts_with('.') && !name.chars().any(|c| c.is_control() || c == '/')
+    // nor what turns the direction of writing, which can hide an ending
+    let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}');
+    (1..=100).contains(&name.len())
+        && !name.starts_with('.')
+        && !name.chars().any(|c| c.is_control() || c == '/' || turns(c))
 }
 
 pub fn remove(dir: &Path) -> io::Result<()> {
@@ -169,7 +187,8 @@ mod tests {
         let me = fs::metadata(&dir).unwrap().uid();
         fs::write(dir.join("report.txt"), "1").unwrap();
         fs::write(dir.join("a b.csv"), "2").unwrap();
-        assert_eq!(left(&dir, me).unwrap(), ["a b.csv", "report.txt"]);
+        let names = |left: Vec<(String, File)>| left.into_iter().map(|one| one.0).collect::<Vec<_>>();
+        assert_eq!(names(left(&dir, me).unwrap()), ["a b.csv", "report.txt"]);
         assert!(left(&dir, me + 1).is_err(), "somebody else's");
         // a link to what the job may not read would be read by root
         std::os::unix::fs::symlink("/etc/shadow", dir.join("link")).unwrap();
@@ -180,6 +199,11 @@ mod tests {
         fs::remove_file(dir.join("again")).unwrap();
         fs::create_dir(dir.join("more")).unwrap();
         assert!(left(&dir, me).is_err(), "a folder");
+        fs::remove_dir(dir.join("more")).unwrap();
+        // one that nobody writes to would be waited for without end
+        let pipe = std::process::Command::new("mkfifo").arg(dir.join("pipe")).status();
+        assert!(pipe.unwrap().success());
+        assert!(left(&dir, me).is_err(), "a pipe");
         fs::remove_dir_all(&dir).unwrap();
     }
 

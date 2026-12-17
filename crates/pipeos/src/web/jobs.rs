@@ -28,6 +28,13 @@ const DAYS: [&str; 7] = [
 const EXAMPLE: &str =
     "#!/bin/sh\n# What this leaves in \"$RESULTS\" waits for somebody to approve it.\ndate > \"$RESULTS/hello.txt\"\n";
 
+/// How many runs of a side are listed, the latest first: every job's 20
+/// that wait fit.
+const LISTED: usize = 1000;
+
+/// How many files are read and sent at once: each is in memory whole.
+const FILES_AT_ONCE: usize = 4;
+
 /// How many published runs are shown, the latest first.
 const SHOWN: usize = 50;
 
@@ -276,6 +283,14 @@ impl Web {
 
     /// One file. `side` is `held` or `published`.
     pub(super) fn result_file(&self, who: &Account, side: &str, asked: &Asked) -> Result<Answer, String> {
+        // counted by how many hold it
+        let sending = self.sending.clone();
+        if std::sync::Arc::strong_count(&sending) > FILES_AT_ONCE + 1 {
+            return Ok(super::pages::sorry(
+                429,
+                "Many files are being fetched. Try again in a moment.",
+            ));
+        }
         let (_, folder) = self.the_jobs()?;
         let (job, run, name) = (asked.typed("job"), asked.typed("run"), asked.typed("name"));
         // only what is in the list: nothing that was typed becomes a path
@@ -292,12 +307,13 @@ impl Web {
             .map_or("", |(_, ending)| ending)
             .to_ascii_lowercase();
         let is_text = matches!(ending.as_str(), "txt" | "csv" | "md" | "log" | "json");
-        Ok(if is_text && std::str::from_utf8(&body).is_ok() {
+        let answer = if is_text && std::str::from_utf8(&body).is_ok() {
             Answer::file("text/plain; charset=utf-8", body)
         } else {
             let name = format!("attachment; filename*=UTF-8''{}", encoded(name));
             Answer::file("application/octet-stream", body).with("Content-Disposition", name)
-        })
+        };
+        Ok(answer.holding(sending))
     }
 }
 
@@ -410,19 +426,20 @@ fn left(side: &Path) -> Vec<Left> {
             .filter_map(|entry| entry.file_name().into_string().ok())
             .collect()
     };
-    let mut all = Vec::new();
+    let mut runs: Vec<(u64, String)> = Vec::new();
     for job in names(side) {
-        for run in names(&side.join(&job)) {
-            let mut files = names(&side.join(&job).join(&run));
-            files.sort();
-            if let Ok(run) = run.parse() {
-                let job = job.clone();
-                all.push(Left { job, run, files });
-            }
-        }
+        let of_job = names(&side.join(&job)).into_iter().filter_map(|run| run.parse().ok());
+        runs.extend(of_job.map(|run| (run, job.clone())));
     }
-    all.sort_by(|one, other| (other.run, &other.job).cmp(&(one.run, &one.job)));
-    all
+    runs.sort_by(|one, other| other.cmp(one));
+    // the older ones are on the box still, and not looked into
+    runs.truncate(LISTED);
+    let files = |(run, job): (u64, String)| {
+        let mut files = names(&side.join(&job).join(run.to_string()));
+        files.sort();
+        Left { job, run, files }
+    };
+    runs.into_iter().map(files).collect()
 }
 
 /// Who approved it, and when.

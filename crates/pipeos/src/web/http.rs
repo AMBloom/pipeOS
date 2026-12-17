@@ -163,6 +163,8 @@ pub struct Answer {
     kind: &'static str,
     headers: Vec<(&'static str, String)>,
     pub body: Vec<u8>,
+    /// Held until the answer is sent and gone.
+    held: Option<std::sync::Arc<()>>,
 }
 
 impl Answer {
@@ -177,6 +179,7 @@ impl Answer {
             kind,
             headers: Vec::new(),
             body,
+            held: None,
         }
     }
 
@@ -185,6 +188,12 @@ impl Answer {
         Self::file("text/plain; charset=utf-8", Vec::new())
             .with_status(303)
             .with("Location", address.into())
+    }
+
+    /// Holds something for as long as this answer is there.
+    pub fn holding(mut self, held: std::sync::Arc<()>) -> Self {
+        self.held = Some(held);
+        self
     }
 
     pub fn with_status(mut self, status: u16) -> Self {

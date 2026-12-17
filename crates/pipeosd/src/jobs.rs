@@ -45,6 +45,13 @@ const MOST_JOBS: usize = 50;
 /// How many of its last runs a job is shown with.
 const RUNS_SHOWN: usize = 5;
 
+/// The largest file a job can write, in bytes. How much it writes in all
+/// has no limit yet.
+const LARGEST_FILE: u64 = 64 * 1024 * 1024;
+
+/// How much of why a run did not work is kept: a job has a say in it.
+const WHY_SHOWN: usize = 120;
+
 /// The longest script: as JSON it must fit in a request.
 const LONGEST_SCRIPT: usize = 32 * 1024;
 
@@ -288,7 +295,7 @@ fn run_of(line: &str, zone: Option<&when::Zone>) -> Option<JobRun> {
         }
     };
     let problem = match (line["problem"].as_str(), line["code"].as_i64()) {
-        (Some(why), _) => Some(why.into()),
+        (Some(why), _) => Some(why.chars().take(WHY_SHOWN).collect()),
         (None, Some(0)) => None,
         (None, Some(code)) => Some(format!("it ended with {code}")),
         (None, None) => Some("it was stopped".into()),
@@ -300,29 +307,47 @@ fn run_of(line: &str, zone: Option<&when::Zone>) -> Option<JobRun> {
     })
 }
 
-/// The jobs whose time has come. One that was missed, because the box was
-/// off, is run when it is on again, once.
-pub fn due(data: &Path, now: u64) -> Result<Vec<String>, String> {
-    let is_due = |name: &String| {
-        let folder = data.join("jobs").join(name);
+/// The jobs whose time has come, and those that say they last started
+/// after now: the clock was ahead then, or is behind now. One that was
+/// missed, because the box was off, is run when it is on again, once.
+pub fn due(data: &Path, now: u64) -> Result<(Vec<String>, Vec<String>), String> {
+    let (mut due, mut ahead) = (Vec::new(), Vec::new());
+    for name in names(data)? {
+        let folder = data.join("jobs").join(&name);
         let plan = plan_of(&folder);
-        let Some(when) = plan.when else { return false };
+        let Some(when) = plan.when else { continue };
         let Ok(zone) = when::Zone::named(&when.zone, Path::new(when::ZONES)) else {
-            return false;
+            continue;
         };
-        let started = fs::read_to_string(folder.join("last-started")).ok();
-        let started = started.and_then(|text| text.trim().parse().ok());
-        is_time(when::around(&when, &zone, now).0, plan.since, started, now)
-    };
-    Ok(names(data)?.into_iter().filter(is_due).collect())
+        let started = last_started(&folder);
+        if started.is_some_and(|started| started > now) || plan.since > now {
+            ahead.push(name);
+        } else if is_time(when::around(&when, &zone, now).0, plan.since, started) {
+            due.push(name);
+        }
+    }
+    Ok((due, ahead))
 }
 
-/// Whether the last time it should have started, it did not. A start that is
-/// well in the future was written with a wrong clock and counts for nothing.
-fn is_time(should: Option<u64>, since: u64, started: Option<u64>, now: u64) -> bool {
-    let real = |at: &u64| *at <= now + 3600;
-    let since = Some(since).filter(real).unwrap_or(0);
-    should.is_some_and(|should| should >= since && started.filter(real).is_none_or(|started| started < should))
+fn last_started(folder: &Path) -> Option<u64> {
+    let text = fs::read_to_string(folder.join("last-started")).ok()?;
+    text.trim().parse().ok()
+}
+
+/// Has a job's schedule begin now: nothing before now is caught up with.
+/// For one whose times are after now, once the clock is known to be right.
+pub fn begin_now(data: &Path, name: &str) -> Result<(), String> {
+    let folder = folder_of(data, name)?;
+    let now = now();
+    if last_started(&folder).is_some_and(|started| started > now) {
+        write_whole(&folder, "last-started", &now.to_string()).map_err(|e| e.to_string())?;
+    }
+    change_plan(data, name, |plan| plan.since = plan.since.min(now))
+}
+
+/// Whether the last time it should have started, it did not.
+fn is_time(should: Option<u64>, since: u64, started: Option<u64>) -> bool {
+    should.is_some_and(|should| should >= since && started.is_none_or(|started| started < should))
 }
 
 fn now() -> u64 {
@@ -419,10 +444,11 @@ pub fn run(data: &Path, name: &str, limit: Duration, working: &Working) -> Resul
     if !folder.is_dir() {
         return Err(format!("there is no job {name}"));
     }
-    let user = user_of(&folder)?;
     let Some(_running) = Running::begin(&folder) else {
         return Err(format!("the job {name} is already running"));
     };
+    // only now: until here the job could be removed, and another made
+    let user = user_of(&folder)?;
     let mut output = OpenOptions::new()
         .read(true)
         .write(true)
@@ -440,8 +466,10 @@ pub fn run(data: &Path, name: &str, limit: Duration, working: &Working) -> Resul
     let started_at = write_started(&folder).map_err(|e| format!("the job {name} was not started: {e}"))?;
     // Another user with no groups of root's, which the standard library
     // sees to, and no way back: setpriv makes a set-uid program powerless.
-    let started = Command::new("setpriv")
-        .arg("--no-new-privs")
+    let started = Command::new("prlimit")
+        // what it prints is a file too, and root's
+        .arg(format!("--fsize={LARGEST_FILE}"))
+        .args(["setpriv", "--no-new-privs"])
         .arg(folder.join("run"))
         .env_clear()
         .env("PATH", "/usr/local/bin:/usr/bin:/bin")
@@ -512,6 +540,15 @@ pub fn run(data: &Path, name: &str, limit: Duration, working: &Working) -> Resul
 /// another while it is being stopped.
 fn stop_all_of(user: u32) -> Result<(), String> {
     for _ in 0..100 {
+        // all of them in one step, by one of their own: looking for them
+        // one after another could miss one that was just started
+        let _ = Command::new("kill")
+            .args(["-KILL", "-1"])
+            .uid(user)
+            .gid(user)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
         let left = processes_of(user).map_err(|e| format!("what is running cannot be listed: {e}"))?;
         if left.is_empty() {
             return Ok(());
@@ -585,26 +622,9 @@ mod tests {
     #[test]
     fn a_job_is_run_once_for_each_time_also_when_the_box_was_off() {
         let (monday, friday) = (1_000_000, 1_400_000);
-        assert!(is_time(Some(friday), monday, None, friday + 5));
-        assert!(
-            is_time(Some(friday), monday, Some(monday + 9), friday + 90_000),
-            "it was off then"
-        );
-        assert!(
-            !is_time(Some(friday), monday, Some(friday + 2), friday + 5),
-            "it has run"
-        );
-        assert!(
-            !is_time(Some(monday), friday, None, friday + 5),
-            "that was before it was set"
-        );
-        assert!(
-            !is_time(Some(friday), monday, Some(friday + 9), friday + 5),
-            "the clock went back a little"
-        );
-        assert!(
-            is_time(Some(friday), monday, Some(friday * 2), friday + 5),
-            "it once was years ahead"
-        );
+        assert!(is_time(Some(friday), monday, None));
+        assert!(is_time(Some(friday), monday, Some(monday + 9)), "it was off then");
+        assert!(!is_time(Some(friday), monday, Some(friday + 2)), "it has run");
+        assert!(!is_time(Some(monday), friday, None), "that was before it was set");
     }
 }
