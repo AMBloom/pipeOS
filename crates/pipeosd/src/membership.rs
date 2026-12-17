@@ -35,6 +35,9 @@ pub struct Cluster(State);
 /// One change at a time: each reads all of it and writes all of it.
 static CHANGING: Mutex<()> = Mutex::new(());
 
+/// Said about a box that may have been one a moment ago.
+const NOT_ANY_MORE: &str = "that box is not in the cluster";
+
 /// Held over everything that is about who is in the cluster and who may have
 /// the authority, from the question to the last thing written: so a box gets
 /// no authority while it is being removed, and is not claimed while it joins.
@@ -57,7 +60,7 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
         }
         Request::SharedAuthority { to } => {
             if cluster.change(|_, _| Ok(()))?.members.get(to).is_none() {
-                return Err("that box is not in the cluster".into());
+                return Err(NOT_ANY_MORE.into());
             }
             let authority = certificates::shared(&cluster.0)?;
             return Ok(Response::SharedAuthority { authority });
@@ -88,7 +91,12 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
             })?;
         }
         Request::MergeMembers { from, members } => merge(&cluster, from, members)?,
-        Request::TakeAuthority { authority } => certificates::take(&cluster.0, authority.clone(), false)?,
+        Request::TakeAuthority { from, authority } => {
+            if cluster.change(|_, _| Ok(()))?.members.get(from).is_none() {
+                return Err(NOT_ANY_MORE.into());
+            }
+            certificates::take(&cluster.0, authority.clone(), false)?;
+        }
         Request::Join { members, authority } => cluster.join(members, authority)?,
         _ => {}
     }
@@ -100,14 +108,17 @@ fn merge(cluster: &Cluster, from: &str, theirs: &Members) -> Result<(), String> 
     check(theirs)?;
     cluster.change(|me, mine| {
         let joined = |members: &Members, id: &str| members.all().find(|(one, _)| *one == id).map(|(_, m)| m.joining);
+        // what it sent may have been on its way while it was removed
+        if mine.get(from).is_none() {
+            return Err(NOT_ANY_MORE.into());
+        }
         // a box that was removed could say that it joined again since. That
         // is for the box to tell that let it in again
         if from != me && joined(theirs, from) > joined(mine, from) {
             return Err("a box cannot say of itself that it joined again".into());
         }
         let before = mine.clone();
-        mine.merge(theirs.clone());
-        check(mine)?;
+        mine.merge(theirs.clone(), MOST);
         let removed = mine
             .all()
             .any(|(id, _)| mine.was_removed(id) && before.get(id).is_some());

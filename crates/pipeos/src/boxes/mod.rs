@@ -49,12 +49,16 @@ const LINKS: usize = 32;
 const FOR_MEMBERS: usize = 12;
 const LINKS_EACH: usize = 6;
 
-/// How often a box that waits begins to work out digits while they last, and
-/// how often for one address. Whoever opens the link knows the digits first
-/// and could go on until they are the ones it wants, so this is what its
-/// chance is: so many in a million.
+/// How often a box begins to work out digits while they last, and how often
+/// with one address. Either end can know the digits before the other, and
+/// could begin again until they are the ones it wants (`docs/cluster.md`
+/// section 5 has the odds).
 const COMPARES: usize = 32;
 const COMPARES_EACH: usize = 4;
+
+/// The most boxes that may have worked out digits with one that waits: two
+/// clusters of four.
+const MOST_ASKERS: usize = 8;
 
 /// How long a box that waits listens before it answers for `pipeos.local`.
 const LISTEN_FIRST: Duration = Duration::from_secs(5);
@@ -548,7 +552,7 @@ impl Boxes {
             && held(&self.state).members.get(&from).is_some()
             && let Told::Authority(authority) = talk.ask(&Ask::Authority {})?
         {
-            self.change(&Request::TakeAuthority { authority })?;
+            self.change(&Request::TakeAuthority { from, authority })?;
         }
         Ok(())
     }
@@ -591,6 +595,7 @@ impl Boxes {
                 return Ok(());
             }
         }
+        self.may_compare(at)?;
         let mut talk = self.open(at, |_| true)?;
         let mine = password::token().map_err(|e| e.to_string())?;
         let compare = Ask::Compare {
@@ -664,7 +669,7 @@ impl Boxes {
         state.compares.retain(|(_, when)| when.elapsed() < DIGITS_LAST);
         let its = state.compares.iter().filter(|(at, _)| *at == from).count();
         if state.compares.len() >= COMPARES || its >= COMPARES_EACH {
-            return Err("this box has been asked too often, try again in ten minutes".into());
+            return Err("that was too often, try again in ten minutes".into());
         }
         state.compares.push((from, Instant::now()));
         Ok(())
@@ -761,7 +766,7 @@ impl Boxes {
                     state
                         .askers
                         .retain(|asker| asker.at != from && asker.when.elapsed() < DIGITS_LAST);
-                    if state.askers.len() >= MOST_WAITING {
+                    if state.askers.len() >= MOST_ASKERS {
                         return Err("too many boxes have asked this one".into());
                     }
                     state.askers.push(Asker {

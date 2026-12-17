@@ -207,10 +207,15 @@ impl Members {
     }
 
     /// Takes in another box's copy. It says whether this one changed, which
-    /// is when it is worth saving.
-    pub fn merge(&mut self, other: Self) -> bool {
+    /// is when it is worth saving. Past `most` records, boxes this copy does
+    /// not know are left out; what it knows is merged always, so a removal
+    /// reaches a full list too.
+    pub fn merge(&mut self, other: Self, most: usize) -> bool {
         let mut changed = false;
         for (id, theirs) in other.0 {
+            if self.0.len() >= most && !self.0.contains_key(&id) {
+                continue;
+            }
             match self.0.entry(id) {
                 Entry::Vacant(free) => {
                     free.insert(theirs);
@@ -253,11 +258,11 @@ mod tests {
     /// Both ways round, twice over, and by way of a third: always one list.
     fn merged(a: &Members, b: &Members) -> Members {
         let (mut one, mut two) = (a.clone(), b.clone());
-        one.merge(b.clone());
-        two.merge(a.clone());
+        one.merge(b.clone(), 64);
+        two.merge(a.clone(), 64);
         assert_eq!(one, two, "the order of merging made a difference");
         assert!(
-            !one.merge(b.clone()) && !one.merge(a.clone()),
+            !one.merge(b.clone(), 64) && !one.merge(a.clone(), 64),
             "merging again changed it"
         );
         one
@@ -319,7 +324,7 @@ mod tests {
         let in_order = |order: [usize; 3]| {
             let mut list = Members::default();
             for copy in order {
-                list.merge(copies[copy].clone());
+                list.merge(copies[copy].clone(), 64);
             }
             list
         };

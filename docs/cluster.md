@@ -71,8 +71,10 @@ Rules:
   the lower id goes first. No box's copy is the master.
 - No box can say of itself that it joined again: only the member that let it
   in can. The other members hear of a removal before the removed box does.
-- A list holds 64 records, with those of removed boxes. Nothing clears them
-  yet.
+  If that member stops before a third box has heard from anybody, the third
+  refuses the one that came back until it has heard from a member that knows.
+- A list holds 64 records, with those of removed boxes, and takes in no more.
+  Nothing clears them yet.
 - A box that finds itself marked removed becomes a cluster of one, keeps its
   own data, and tells its Owner.
 - A box that stops answering stays in the list, shown as not answering, until
@@ -96,8 +98,11 @@ Three ways in. In none of them does a password cross between boxes (#359).
 The six digits come from the connection, both boxes' keys and a number from
 each box. The accepting box promises its number before it sees the other, so
 a machine between the two has one chance in a million of the same digits on
-both, each time it tries. A waiting box begins at most 32 times in the ten
-minutes that digits last. The click goes to exactly the keys the digits were shown for, and the
+both, each time it tries. So each box begins at most 32 times in the ten
+minutes that digits last, and four times with one address. Somebody with one
+address has a few chances in 100,000; somebody with dozens of addresses on
+the network, about one in a thousand. They can also use the tries up, and so
+keep a new box from being accepted while they stay. The click goes to exactly the keys the digits were shown for, and the
 new box takes a membership only from a box it worked out digits with.
 
 A box that nobody has claimed joins whichever cluster accepts it first, as its

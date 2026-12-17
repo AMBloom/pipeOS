@@ -235,6 +235,8 @@ pub enum Request {
     },
     /// Take another member's authority, if it is later than this box's.
     TakeAuthority {
+        /// The id of the box it came from, which has to be a member still.
+        from: String,
         /// It.
         authority: SharedAuthority,
     },

@@ -128,6 +128,14 @@ const AHEAD: u64 = 1000;
 /// as text, so that all come to the same. `whatever` takes it regardless, for
 /// a box that joins.
 pub fn take(state: &State, theirs: SharedAuthority, whatever: bool) -> Result<(), String> {
+    let made = Made {
+        certificate: theirs.certificate.clone(),
+        key: theirs.key.text().into(),
+    };
+    // every browser is sent it, and people are asked to trust it
+    if !certificate::is_authority(&made, SHARED) {
+        return Err("that is not an authority for pipeos.local".into());
+    }
     let _one = MAKING.lock().unwrap_or_else(PoisonError::into_inner);
     let mut kept = read(state)?;
     let later = kept.get(SHARED).is_none_or(|mine| {
