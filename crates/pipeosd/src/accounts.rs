@@ -1,0 +1,456 @@
+//! The box's accounts, and the recovery code (#391).
+//!
+//! They are kept here, with root, and not by the dashboard: the program that
+//! strangers reach asks whether a password is right and is told yes or no. It
+//! never holds what could be guessed at.
+//!
+//! An unclaimed box has no account. The first one made is its Owner, and with
+//! it comes the recovery code, which is shown that once.
+
+use std::sync::{Mutex, PoisonError};
+
+use crypto::password;
+use door::{Account, Role, Secret};
+use serde::{Deserialize, Serialize};
+
+use crate::clock;
+use crate::state::{ACCOUNTS, State};
+
+/// The shortest password, in characters.
+const SHORTEST: usize = 12;
+
+/// The longest password and the longest name, in bytes.
+const LONGEST: usize = 256;
+
+/// A first Owner and one other, so that the box does not depend on one person.
+const OWNERS: usize = 2;
+
+/// More than an office needs on one box, and few enough to read at each ask.
+const MOST: usize = 100;
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Saved {
+    accounts: Vec<Kept>,
+    /// The recovery code, kept as a password is.
+    recovery: String,
+    /// Each time the code was used, in seconds since 1970.
+    recovered: Vec<u64>,
+    /// Whether an Owner said that they have the code on paper.
+    code_kept: bool,
+    /// How many changes there have been to any account.
+    changes: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Kept {
+    name: String,
+    role: Role,
+    password: String,
+    /// The number of the last change to this account.
+    change: u64,
+}
+
+impl Kept {
+    fn shown(&self) -> Account {
+        Account {
+            name: self.name.clone(),
+            role: self.role,
+            change: self.change,
+        }
+    }
+}
+
+impl Saved {
+    /// One name is one person, however it is typed.
+    fn find(&mut self, name: &str) -> Result<&mut Kept, String> {
+        let name = name.trim().to_lowercase();
+        self.accounts
+            .iter_mut()
+            .find(|kept| kept.name.to_lowercase() == name)
+            .ok_or_else(|| "there is no account with that name".into())
+    }
+
+    /// Writes down that an account changed: whoever is signed in to it is
+    /// not any more.
+    fn changed(&mut self, name: &str) -> Result<(), String> {
+        self.changes += 1;
+        let number = self.changes;
+        self.find(name)?.change = number;
+        Ok(())
+    }
+
+    fn owners(&self) -> usize {
+        self.accounts.iter().filter(|kept| kept.role == Role::Owner).count()
+    }
+
+    fn room_for(&self, role: Role) -> Result<(), String> {
+        if role == Role::Owner && self.owners() >= OWNERS {
+            return Err("a box has two Owners at most: the first, and one other".into());
+        }
+        Ok(())
+    }
+}
+
+/// The accounts of the box whose saved state this is.
+#[derive(Debug)]
+pub struct Accounts(State);
+
+/// One change at a time: each reads all of it and writes all of it.
+static CHANGING: Mutex<()> = Mutex::new(());
+
+/// One password at a time, so that guesses from many places take up one
+/// processor and no more.
+static CHECKING: Mutex<()> = Mutex::new(());
+
+fn is(kept: &str, given: &str) -> bool {
+    let _one = CHECKING.lock().unwrap_or_else(PoisonError::into_inner);
+    password::matches(kept, given)
+}
+
+/// Everything that is said about accounts: who has one, each time the
+/// recovery code was used, and whether somebody has the code on paper.
+pub type Listed = (Vec<Account>, Vec<u64>, bool);
+
+impl Accounts {
+    /// The caller has made sure that the saved state is there to be read: a
+    /// box that lost sight of its accounts must not look like an unclaimed one.
+    pub fn of(state: State) -> Self {
+        Accounts(state)
+    }
+
+    fn read(&self) -> Result<Saved, String> {
+        match self.0.read(&ACCOUNTS).map_err(|e| e.to_string())? {
+            None => Ok(Saved::default()),
+            Some(content) => serde_json::from_value(content).map_err(|_| "the saved accounts are damaged".into()),
+        }
+    }
+
+    fn change<T>(&self, change: impl FnOnce(&mut Saved) -> Result<T, String>) -> Result<T, String> {
+        let _one = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut saved = self.read()?;
+        let done = change(&mut saved)?;
+        let content = serde_json::to_value(&saved).map_err(|e| e.to_string())?;
+        self.0.write(&ACCOUNTS, content).map_err(|e| e.to_string())?;
+        Ok(done)
+    }
+
+    pub fn list(&self) -> Result<Listed, String> {
+        let saved = self.read()?;
+        let accounts = saved.accounts.iter().map(Kept::shown).collect();
+        Ok((accounts, saved.recovered, saved.code_kept))
+    }
+
+    /// Makes the first account on an unclaimed box, its Owner's. Returns the
+    /// recovery code.
+    pub fn first_owner(&self, name: &str, password: &Secret) -> Result<Secret, String> {
+        let account = new_account(name, Role::Owner, password)?;
+        self.change(|saved| {
+            if !saved.accounts.is_empty() {
+                return Err("this box has an Owner already".into());
+            }
+            let name = account.name.clone();
+            saved.accounts.push(account);
+            saved.changed(&name)?;
+            new_code(saved)
+        })
+    }
+
+    /// The account a name and a password belong to. A wrong name and a wrong
+    /// password get the same answer, and it takes as long.
+    pub fn sign_in(&self, name: &str, password: &Secret) -> Result<Account, String> {
+        let mut saved = self.read()?;
+        let nobody = saved.recovery.clone();
+        let (kept, account) = match saved.find(name) {
+            Ok(kept) => (kept.password.clone(), Some(kept.shown())),
+            Err(_) => (nobody, None),
+        };
+        let right = is(&kept, password.text());
+        // checking takes a while: if the account was changed meanwhile, it is
+        // the new password that counts
+        let account = match self.read()?.find(name) {
+            Ok(now) if now.password == kept => account,
+            _ => None,
+        };
+        account
+            .filter(|_| right)
+            .ok_or_else(|| "that name and password do not belong together".into())
+    }
+
+    /// Gives an Owner a new password, for the recovery code. It is written
+    /// down that it was used.
+    pub fn recover(&self, code: &Secret, name: &str, password: &Secret) -> Result<(), String> {
+        if !is(&self.read()?.recovery, &as_made(code.text())) {
+            return Err("that is not this box's recovery code".into());
+        }
+        let kept = kept_password(password)?;
+        self.change(|saved| {
+            let account = saved.find(name)?;
+            if account.role != Role::Owner {
+                return Err("the recovery code is for an Owner's account".into());
+            }
+            account.password = kept;
+            saved.recovered.push(clock::now());
+            saved.changed(name)
+        })
+    }
+
+    /// Makes a new recovery code. The old one is worth nothing from then on.
+    pub fn new_recovery_code(&self) -> Result<Secret, String> {
+        self.change(|saved| {
+            if saved.accounts.is_empty() {
+                return Err("this box has no Owner yet".into());
+            }
+            new_code(saved)
+        })
+    }
+
+    /// An Owner has the code on paper.
+    pub fn code_is_kept(&self) -> Result<(), String> {
+        self.change(|saved| {
+            saved.code_kept = true;
+            Ok(())
+        })
+    }
+
+    pub fn add(&self, name: &str, role: Role, password: &Secret) -> Result<(), String> {
+        let account = new_account(name, role, password)?;
+        self.change(|saved| {
+            if saved.accounts.is_empty() {
+                return Err("this box has no Owner yet".into());
+            }
+            if saved.find(&account.name).is_ok() {
+                return Err("there is an account with that name already".into());
+            }
+            if saved.accounts.len() >= MOST {
+                return Err(format!("a box has {MOST} accounts at most"));
+            }
+            saved.room_for(role)?;
+            let name = account.name.clone();
+            saved.accounts.push(account);
+            saved.changed(&name)
+        })
+    }
+
+    pub fn set_role(&self, name: &str, role: Role) -> Result<(), String> {
+        self.change(|saved| {
+            let was = saved.find(name)?.role;
+            if was != role {
+                saved.room_for(role)?;
+            }
+            saved.find(name)?.role = role;
+            saved.changed(name)?;
+            an_owner_is_left(saved)
+        })
+    }
+
+    pub fn set_password(&self, name: &str, password: &Secret) -> Result<(), String> {
+        let kept = kept_password(password)?;
+        self.change(|saved| {
+            saved.find(name)?.password = kept;
+            saved.changed(name)
+        })
+    }
+
+    pub fn remove(&self, name: &str) -> Result<(), String> {
+        self.change(|saved| {
+            let name = saved.find(name)?.name.clone();
+            saved.accounts.retain(|kept| kept.name != name);
+            an_owner_is_left(saved)
+        })
+    }
+}
+
+fn an_owner_is_left(saved: &mut Saved) -> Result<(), String> {
+    if saved.owners() == 0 {
+        return Err("a box needs an Owner, and this is the last one".into());
+    }
+    Ok(())
+}
+
+/// What long passwords that are easy to guess are made of.
+const OFTEN_TRIED: &[&str] = &[
+    "password", "passw0rd", "123456", "654321", "qwerty", "asdfgh", "abcdef", "letmein", "iloveyou", "pipeos",
+];
+
+fn kept_password(password: &Secret) -> Result<String, String> {
+    let text = password.text();
+    if text.chars().count() < SHORTEST {
+        return Err(format!("a password has {SHORTEST} characters or more"));
+    }
+    if text.len() > LONGEST {
+        return Err(format!("a password has {LONGEST} characters at most"));
+    }
+    let mut different: Vec<char> = text.to_lowercase().chars().collect();
+    different.sort_unstable();
+    different.dedup();
+    if different.len() < 5 || OFTEN_TRIED.iter().any(|often| text.to_lowercase().contains(often)) {
+        return Err("that password is one of the first that somebody would try".into());
+    }
+    password::keep(text).map_err(|e| e.to_string())
+}
+
+fn new_account(name: &str, role: Role, password: &Secret) -> Result<Kept, String> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > LONGEST || name.chars().any(char::is_control) {
+        return Err("an account needs a name".into());
+    }
+    Ok(Kept {
+        name: name.into(),
+        role,
+        password: kept_password(password)?,
+        change: 0,
+    })
+}
+
+/// The words a code is made of. Each is plain, and looks like no other.
+const WORDS: &str = "\
+    acorn amber anchor apple apron arrow aspen atlas autumn bacon badge bagel baker balcony \
+    bamboo banjo barley barrel basil basket beacon beaver bench berry birch biscuit blanket \
+    blossom bonfire border bottle boulder bramble branch bread breeze brick bridge brook broom \
+    bucket buffalo butter button cabin cactus camel canal candle canoe canvas canyon carbon \
+    cargo carpet carrot castle cedar cellar cello chalk cherry chestnut chimney cinnamon \
+    circle citrus clover cobalt coconut coffee comet compass copper coral corner cotton cradle \
+    cricket crystal cypress daisy dolphin donkey drawer eagle easel ember engine falcon \
+    feather fennel ferry fiddle field finch flannel flint forest fossil fountain galaxy garden \
+    garlic garnet gazelle geyser ginger glacier goblet granite grape gravel guitar hammer \
+    harbor harvest hazel heron hickory honey horizon igloo indigo island ivory jacket jasmine \
+    jigsaw jungle juniper kayak kettle kitchen kitten ladder lagoon lantern laurel lemon \
+    lentil lettuce lilac linen lizard lobster locket lumber magnet mango maple marble meadow \
+    melon meteor mirror mitten monsoon mosaic muffin mustard napkin nectar needle nickel \
+    nutmeg oak oasis ocean olive onion opal orange orchard orchid otter oyster paddle panda \
+    paper parrot pasture peach peanut pebble pelican pencil pepper piano pickle pigeon pillow \
+    pine pirate planet plum pocket poplar poppy prairie puffin pumpkin puzzle quartz quilt \
+    rabbit radish raven ribbon river robin rocket rooster saddle saffron sailor salmon sandal \
+    sapphire satin scarf shovel silver sparrow spruce squirrel stable summit sunset swallow \
+    tangerine teapot thimble thistle thunder timber tomato topaz trumpet tulip tunnel turnip \
+    turtle umbrella valley vanilla velvet violet violin walnut walrus willow window winter \
+    zebra zipper";
+
+/// Four words, each with a number of two digits: one of about 4 hundred
+/// thousand million million, and each guess takes as long as a password.
+fn new_code(saved: &mut Saved) -> Result<Secret, String> {
+    let words: Vec<&str> = WORDS.split_whitespace().collect();
+    let mut code = Vec::new();
+    for _ in 0..4 {
+        let word = password::below(u32::try_from(words.len()).unwrap_or(0)).map_err(|e| e.to_string())?;
+        let number = password::below(100).map_err(|e| e.to_string())?;
+        code.push(format!(
+            "{}-{number:02}",
+            words.get(word as usize).copied().unwrap_or_default()
+        ));
+    }
+    let code = code.join(" ");
+    saved.code_kept = false;
+    saved.recovery = password::keep(&code).map_err(|e| e.to_string())?;
+    Ok(Secret::new(code))
+}
+
+/// A code as it was made, from one typed off paper: capitals, and what is
+/// between the words and the numbers, do not matter.
+fn as_made(typed: &str) -> String {
+    let lower = typed.to_lowercase();
+    let parts: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect();
+    parts.chunks(2).map(|pair| pair.join("-")).collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    const GOOD: &str = "four ordinary words";
+
+    fn secret(text: &str) -> Secret {
+        Secret::new(text.into())
+    }
+
+    fn unclaimed(name: &str) -> Accounts {
+        let dir = std::env::temp_dir().join(format!("accounts-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        Accounts::of(State::at(&dir))
+    }
+
+    #[test]
+    fn a_box_is_claimed_once_and_its_owner_signs_in() {
+        let accounts = unclaimed("claim");
+        assert!(accounts.list().unwrap().0.is_empty());
+        assert!(
+            accounts.add("Ben", Role::Viewer, &secret(GOOD)).is_err(),
+            "before there is an Owner"
+        );
+        accounts.first_owner("Sam", &secret(GOOD)).unwrap();
+        assert!(accounts.first_owner("Eve", &secret(GOOD)).is_err());
+        assert_eq!(accounts.sign_in(" sam ", &secret(GOOD)).unwrap().role, Role::Owner);
+        let wrong = accounts.sign_in("Sam", &secret("four ordinary word")).unwrap_err();
+        assert_eq!(accounts.sign_in("Eve", &secret(GOOD)).unwrap_err(), wrong);
+        assert!(accounts.add("Ben", Role::Viewer, &secret("Password1234")).is_err());
+    }
+
+    #[test]
+    fn the_code_gives_an_owner_a_new_password_and_a_new_code_ends_the_old() {
+        let accounts = unclaimed("code");
+        let code = accounts.first_owner("Sam", &secret(GOOD)).unwrap();
+        accounts.add("Ben", Role::Viewer, &secret(GOOD)).unwrap();
+        let typed = secret(&code.text().to_uppercase().replace(' ', "  \n").replace('-', " "));
+        assert!(
+            accounts.recover(&typed, "Ben", &secret("another good one")).is_err(),
+            "not an Owner"
+        );
+        accounts.recover(&typed, "Sam", &secret("another good one")).unwrap();
+        assert!(accounts.sign_in("Sam", &secret(GOOD)).is_err());
+        accounts.sign_in("Sam", &secret("another good one")).unwrap();
+        assert_eq!(accounts.list().unwrap().1.len(), 1, "its use is written down");
+        accounts.new_recovery_code().unwrap();
+        assert!(accounts.recover(&code, "Sam", &secret(GOOD)).is_err());
+    }
+
+    #[test]
+    fn there_is_always_an_owner_and_never_a_third() {
+        let accounts = unclaimed("owners");
+        accounts.first_owner("Sam", &secret(GOOD)).unwrap();
+        assert!(accounts.remove("Sam").is_err());
+        assert!(accounts.set_role("Sam", Role::Viewer).is_err());
+        accounts.add("Ben", Role::Owner, &secret(GOOD)).unwrap();
+        accounts.add("Ada", Role::Reviewer, &secret(GOOD)).unwrap();
+        assert!(
+            accounts
+                .set_role("Ada", Role::Owner)
+                .unwrap_err()
+                .contains("two Owners")
+        );
+        assert!(accounts.add("Eve", Role::Owner, &secret(GOOD)).is_err());
+        accounts.set_role("Ben", Role::Owner).unwrap();
+        accounts.remove("Sam").unwrap();
+        assert!(accounts.remove("Ben").is_err());
+        assert!(
+            accounts.add("ADA", Role::Viewer, &secret(GOOD)).is_err(),
+            "one name, one person"
+        );
+    }
+
+    #[test]
+    fn what_is_saved_holds_no_password_and_no_code() {
+        let accounts = unclaimed("saved");
+        let code = accounts.first_owner("Sam", &secret(GOOD)).unwrap();
+        let before = accounts.list().unwrap().0[0].change;
+        accounts.set_password("Sam", &secret(GOOD)).unwrap();
+        assert!(accounts.list().unwrap().0[0].change > before);
+        let saved = serde_json::to_string(&accounts.read().unwrap()).unwrap();
+        assert!(!saved.contains(GOOD) && !saved.contains(code.text()));
+        assert!(accounts.set_password("Sam", &secret("too short")).is_err());
+        assert_eq!(format!("{code:?}"), "Secret", "nor does a log");
+    }
+
+    #[test]
+    fn the_words_are_256_and_all_different() {
+        let mut words: Vec<_> = WORDS.split_whitespace().collect();
+        words.sort_unstable();
+        words.dedup();
+        assert_eq!(words.len(), 256);
+    }
+}

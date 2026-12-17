@@ -15,6 +15,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use release::Version;
 use serde::{Deserialize, Serialize};
@@ -42,9 +43,26 @@ pub const NAME: Part = Part {
     upgrade: |_, content| content,
 };
 
+/// Who may sign in, and the recovery code (`accounts.rs`).
+pub const ACCOUNTS: Part = Part {
+    name: "accounts",
+    writes: 1,
+    reads: 1..=1,
+    upgrade: |_, content| content,
+};
+
+/// The certificates browsers are shown, and their authorities
+/// (`certificates.rs`).
+pub const CERTIFICATES: Part = Part {
+    name: "certificates",
+    writes: 1,
+    reads: 1..=1,
+    upgrade: |_, content| content,
+};
+
 /// Every part there is. Anything else in the state directory is not saved
 /// state.
-pub const PARTS: &[&Part] = &[&NAME];
+pub const PARTS: &[&Part] = &[&NAME, &ACCOUNTS, &CERTIFICATES];
 
 /// A part as it lies in its file.
 #[derive(Serialize, Deserialize)]
@@ -154,6 +172,9 @@ impl State {
             self.read(part)?;
         }
         fs::create_dir_all(&self.dir)?;
+        // one at a time: two at once would take away each other's file
+        static PROBING: Mutex<()> = Mutex::new(());
+        let _one = PROBING.lock().unwrap_or_else(PoisonError::into_inner);
         let probe = self.dir.join(".written");
         File::create(&probe)?.sync_all()?;
         fs::remove_file(&probe)?;

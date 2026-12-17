@@ -2,8 +2,8 @@
 
 How every page of the box looks and speaks (#423). Sam approved the direction
 on 2026-12-15 from three drawn screens, which are in `docs/screens/`: open
-`docs/screens/index.html` to see everything named here. `docs/screens/box.css`
-is the look itself, and the first real page starts from it.
+`docs/screens/index.html` to see everything named here.
+`crates/pipeos/src/web/look/box.css` is the look itself.
 
 ## The feel
 

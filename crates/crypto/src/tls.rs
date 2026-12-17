@@ -18,6 +18,7 @@ use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::signature::{KeyPair, ML_DSA_87_SIGNING, PqdsaKeyPair};
@@ -52,6 +53,54 @@ fn other(e: impl fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
 }
 
+/// A connection with one moment by which all of it has to be over. A limit
+/// on each read alone would let the other end send a byte now and then for
+/// ever.
+#[derive(Debug)]
+pub struct Timed {
+    stream: TcpStream,
+    until: Instant,
+}
+
+impl Timed {
+    /// `stream`, until `until`.
+    #[must_use]
+    pub fn new(stream: TcpStream, until: Instant) -> Self {
+        Timed { stream, until }
+    }
+
+    /// Gives it until another moment.
+    pub fn set_until(&mut self, until: Instant) {
+        self.until = until;
+    }
+
+    fn left(&self) -> io::Result<Option<Duration>> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(Some(left))
+    }
+}
+
+impl Read for Timed {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.stream.set_read_timeout(self.left()?)?;
+        self.stream.read(buffer)
+    }
+}
+
+impl Write for Timed {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.stream.set_write_timeout(self.left()?)?;
+        self.stream.write(data)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
 // ---- a browser and the dashboard
 
 /// The dashboard's end: the certificates it can show, each for one name. A
@@ -77,7 +126,7 @@ impl ResolvesServerCert for Shown {
 }
 
 /// A connection to a browser: read what it asks, and write the answer.
-pub type ToBrowser = StreamOwned<ServerConnection, TcpStream>;
+pub type ToBrowser = StreamOwned<ServerConnection, Timed>;
 
 impl Browsers {
     /// With no certificate yet: [`Browsers::show`] gives it one.
@@ -124,12 +173,12 @@ impl Browsers {
     }
 
     /// The box's end of a connection a browser opened. What is wrong with it
-    /// is found when it is first read. The stream's own time limits hold.
+    /// is found when it is first read.
     ///
     /// # Errors
     ///
     /// When the library refuses.
-    pub fn accept(&self, stream: TcpStream) -> io::Result<ToBrowser> {
+    pub fn accept(&self, stream: Timed) -> io::Result<ToBrowser> {
         Ok(StreamOwned::new(
             ServerConnection::new(self.config.clone()).map_err(other)?,
             stream,
@@ -307,8 +356,8 @@ pub struct Link {
 }
 
 enum Either {
-    Opened(Box<StreamOwned<ClientConnection, TcpStream>>),
-    Accepted(Box<StreamOwned<ServerConnection, TcpStream>>),
+    Opened(Box<StreamOwned<ClientConnection, Timed>>),
+    Accepted(Box<StreamOwned<ServerConnection, Timed>>),
 }
 
 impl fmt::Debug for Link {
@@ -320,13 +369,13 @@ impl fmt::Debug for Link {
 impl Link {
     /// Opens a link to the box at the other end of `stream`. `known` is asked
     /// whether that is the box that was meant; on a no the link is closed
-    /// before anything is sent over it. The stream's own time limits hold.
+    /// before anything is sent over it.
     ///
     /// # Errors
     ///
     /// When the other end is not the box meant, does not prove both its keys,
     /// or offers anything older.
-    pub fn open(me: &Identity, stream: TcpStream, known: impl Fn(&KnownBy) -> bool) -> io::Result<Self> {
+    pub fn open(me: &Identity, stream: Timed, known: impl Fn(&KnownBy) -> bool) -> io::Result<Self> {
         let mut config = ClientConfig::builder_with_provider(only(kx_group::SECP384R1MLKEM1024))
             .with_protocol_versions(&[&TLS13])
             .map_err(other)?
@@ -347,7 +396,7 @@ impl Link {
     /// # Errors
     ///
     /// As for [`Link::open`].
-    pub fn accept(me: &Identity, stream: TcpStream, known: impl Fn(&KnownBy) -> bool) -> io::Result<Self> {
+    pub fn accept(me: &Identity, stream: Timed, known: impl Fn(&KnownBy) -> bool) -> io::Result<Self> {
         let mut config = ServerConfig::builder_with_provider(only(kx_group::SECP384R1MLKEM1024))
             .with_protocol_versions(&[&TLS13])
             .map_err(other)?
@@ -427,6 +476,14 @@ impl Link {
         .map_err(other)
     }
 
+    /// Gives the whole link until another moment.
+    pub fn set_until(&mut self, until: Instant) {
+        match &mut self.stream {
+            Either::Opened(s) => s.sock.set_until(until),
+            Either::Accepted(s) => s.sock.set_until(until),
+        }
+    }
+
     /// The box at the other end.
     #[must_use]
     pub fn peer(&self) -> KnownBy {
@@ -477,10 +534,14 @@ mod tests {
         Identity::from_seeds(&[number; 32], &[number + 100; 32]).unwrap()
     }
 
-    fn pair() -> (TcpStream, TcpStream) {
+    fn pair() -> (Timed, Timed) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let opened = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        (opened, listener.accept().unwrap().0)
+        let until = Instant::now() + Duration::from_secs(20);
+        (
+            Timed::new(opened, until),
+            Timed::new(listener.accept().unwrap().0, until),
+        )
     }
 
     /// Box 1 opens a link to box 2; each takes the other for who is given.
@@ -549,5 +610,25 @@ mod tests {
         let connection = ClientConnection::new(Arc::new(config), ServerName::try_from("box.invalid").unwrap()).unwrap();
         assert!(StreamOwned::new(connection, opened).write_all(b"hello").is_err());
         assert!(two.join().unwrap().is_err());
+    }
+
+    #[test]
+    fn an_end_that_sends_a_byte_now_and_then_is_not_waited_for_for_ever() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut slow = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let stream = listener.accept().unwrap().0;
+        let began = Instant::now();
+        let feeds = thread::spawn(move || {
+            // the beginning of a long record, and then a byte at a time
+            let mut sent = slow.write_all(&[22, 3, 1, 16, 0]);
+            while sent.is_ok() && began.elapsed() < Duration::from_secs(5) {
+                sent = slow.write_all(&[1]);
+                thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let until = began + Duration::from_millis(400);
+        assert!(Link::accept(&identity(1), Timed::new(stream, until), |_| true).is_err());
+        assert!(began.elapsed() < Duration::from_secs(2));
+        feeds.join().unwrap();
     }
 }

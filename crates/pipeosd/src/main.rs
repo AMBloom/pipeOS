@@ -4,8 +4,10 @@
 //! in the `door` crate, for one user only. It does nothing else, and nothing
 //! by itself.
 
+mod accounts;
 mod boot;
 mod caller;
+mod certificates;
 mod clock;
 mod hardware;
 mod health;
@@ -388,10 +390,64 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             Ok(jobs::Ran { code, output }) => Response::JobRan { code, output },
             Err(reason) => Response::Refused { reason },
         },
+        Request::Certificates {} => {
+            let made = health::data_volume_is_mounted(&places(settings))
+                .and_then(|()| certificates::all(&state::State::at(&settings.state_dir)));
+            match made {
+                Ok(certificates) => Response::Certificates { certificates },
+                Err(reason) => Response::Refused { reason },
+            }
+        }
+        Request::Accounts {}
+        | Request::FirstOwner { .. }
+        | Request::SignIn { .. }
+        | Request::Recover { .. }
+        | Request::NewRecoveryCode {}
+        | Request::RecoveryCodeKept {}
+        | Request::AddAccount { .. }
+        | Request::SetRole { .. }
+        | Request::SetPassword { .. }
+        | Request::RemoveAccount { .. } => {
+            about_accounts(request, settings).unwrap_or_else(|reason| Response::Refused { reason })
+        }
         Request::Health {} => Response::Health {
             verdict: health::verdict(health::checks(&places(settings)), settings.health_limit),
         },
     }
+}
+
+/// The requests about accounts. Without its data volume a box cannot see who
+/// its Owner is, and says so: it must not be taken for one that nobody has.
+fn about_accounts(request: &Request, settings: &Settings) -> Result<Response, String> {
+    health::data_volume_is_mounted(&places(settings))?;
+    let accounts = accounts::Accounts::of(state::State::at(&settings.state_dir));
+    match request {
+        Request::FirstOwner { name, password } => {
+            let code = accounts.first_owner(name, password)?;
+            return Ok(Response::RecoveryCode { code });
+        }
+        Request::NewRecoveryCode {} => {
+            let code = accounts.new_recovery_code()?;
+            return Ok(Response::RecoveryCode { code });
+        }
+        Request::SignIn { name, password } => {
+            let account = accounts.sign_in(name, password)?;
+            return Ok(Response::SignedIn { account });
+        }
+        Request::Recover { code, name, password } => accounts.recover(code, name, password)?,
+        Request::RecoveryCodeKept {} => accounts.code_is_kept()?,
+        Request::AddAccount { name, role, password } => accounts.add(name, *role, password)?,
+        Request::SetRole { name, role } => accounts.set_role(name, *role)?,
+        Request::SetPassword { name, password } => accounts.set_password(name, password)?,
+        Request::RemoveAccount { name } => accounts.remove(name)?,
+        _ => {}
+    }
+    let (accounts, recovered, code_kept) = accounts.list()?;
+    Ok(Response::Accounts {
+        accounts,
+        recovered,
+        code_kept,
+    })
 }
 
 fn make_stick(id: &str, settings: &Settings) -> Result<(), String> {

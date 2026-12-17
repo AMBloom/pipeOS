@@ -54,6 +54,11 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               set the clock: SECONDS since 1970, as `date +%s` prints
   announce    answer for this box's name on the local network, until it
               is stopped; the box runs this by itself
+  dashboard [SECURE PLAIN]
+              serve the pages a browser opens, until it is stopped: at the
+              address SECURE (0.0.0.0:443), and at PLAIN (0.0.0.0:80) only
+              where to find them; the box runs this by itself
+  pages       every path of the dashboard, and who may ask for it
   write-out   write what is kept in memory (logs, usage, the history of
               jobs) to the stick now, and not within the hour
   run-job NAME
@@ -78,8 +83,9 @@ macro_rules! eprintln {
     }};
 }
 
-// after the two above, which it uses
+// after the two above, which they use
 mod commands;
+mod web;
 
 fn main() -> ExitCode {
     let mut socket = PathBuf::from(door::DEFAULT_SOCKET);

@@ -1,0 +1,130 @@
+//! What the dashboard proves to a browser that it is this box with
+//! (`docs/cluster.md` section 8).
+//!
+//! Each name has an authority of its own, made once and kept, and a
+//! certificate, made again every year. The authorities' keys stay here: the
+//! dashboard is given the certificates and their keys, and no more.
+
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
+
+use crypto::certificate::{self, Made};
+use door::{Certificate, Secret};
+use serde::{Deserialize, Serialize};
+
+use crate::clock::{self, Seconds};
+use crate::state::{CERTIFICATES, NAME, State};
+
+/// The address people remember, which every box starts with.
+pub const SHARED: &str = "pipeos.local";
+
+/// How old a certificate may be before another is made. It lasts over twice
+/// as long.
+const MAKE_AGAIN: Seconds = 365 * 24 * 60 * 60;
+
+/// How old an authority may be: it lasts ten years, and the certificates it
+/// signs over two.
+const AUTHORITY_AGAIN: Seconds = 7 * 365 * 24 * 60 * 60;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Kept {
+    authority: String,
+    authority_key: String,
+    certificate: String,
+    key: String,
+    /// When the certificate was made.
+    made: Seconds,
+    /// When the authority was made.
+    authority_made: Seconds,
+}
+
+/// One at a time, so that two askers never make two authorities.
+static MAKING: Mutex<()> = Mutex::new(());
+
+/// The certificates for the names this box has, made now if they are not
+/// there or too old.
+pub fn all(state: &State) -> Result<Vec<Certificate>, String> {
+    let _one = MAKING.lock().unwrap_or_else(PoisonError::into_inner);
+    // a clock that is far behind would make one that has run out already
+    let now = clock::now().max(clock::built());
+    let mut kept = match state.read(&CERTIFICATES).map_err(|e| e.to_string())? {
+        None => BTreeMap::new(),
+        Some(content) => serde_json::from_value::<BTreeMap<String, Kept>>(content)
+            .map_err(|_| "the saved certificates are damaged".to_string())?,
+    };
+    let own = state.read(&NAME).map_err(|e| e.to_string())?;
+    let own = own
+        .as_ref()
+        .and_then(serde_json::Value::as_str)
+        .map(|name| format!("{name}.local"));
+    let mut names = vec![SHARED.to_string()];
+    names.extend(own.filter(|name| name != SHARED));
+
+    let mut changed = false;
+    for name in &names {
+        // one from the future was made while the clock was wrong
+        let since = |made: Seconds| now.checked_sub(made);
+        let good = |kept: &&Kept| since(kept.authority_made).is_some_and(|age| age < AUTHORITY_AGAIN);
+        let before = kept.get(name).filter(good);
+        if !before.is_some_and(|kept| since(kept.made).is_some_and(|age| age < MAKE_AGAIN)) {
+            let new = make(name, before, now).map_err(|e| e.to_string())?;
+            kept.insert(name.clone(), new);
+            changed = true;
+        }
+    }
+    // an authority for a name the box no longer has signs nothing again
+    let before = kept.len();
+    kept.retain(|name, _| names.contains(name));
+    if changed || kept.len() != before {
+        let content = serde_json::to_value(&kept).map_err(|e| e.to_string())?;
+        state.write(&CERTIFICATES, content).map_err(|e| e.to_string())?;
+    }
+    let shown = names.into_iter().filter_map(|name| {
+        let kept = kept.get(&name)?;
+        Some(Certificate {
+            certificate: format!("{}{}", kept.certificate, kept.authority),
+            key: Secret::new(kept.key.clone()),
+            name,
+        })
+    });
+    Ok(shown.collect())
+}
+
+fn make(name: &str, before: Option<&Kept>, now: Seconds) -> Result<Kept, crypto::Failed> {
+    let authority = match before {
+        Some(kept) => Made {
+            certificate: kept.authority.clone(),
+            key: kept.authority_key.clone(),
+        },
+        None => certificate::authority(name, now)?,
+    };
+    let made = certificate::signed_by(&authority, name, now)?;
+    Ok(Kept {
+        authority: authority.certificate,
+        authority_key: authority.key,
+        certificate: made.certificate,
+        key: made.key,
+        made: now,
+        authority_made: before.map_or(now, |kept| kept.authority_made),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_keeps_its_certificate_and_a_new_name_gets_its_own() {
+        let dir = std::env::temp_dir().join(format!("certificates-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = State::at(&dir);
+        let unnamed = all(&state).unwrap();
+        assert_eq!(unnamed.len(), 1);
+        state.write(&NAME, "desk".into()).unwrap();
+        let named = all(&state).unwrap();
+        assert_eq!(named[0], unnamed[0], "a browser that accepted it sees the same one");
+        assert_eq!(named[1].name, "desk.local");
+        assert_eq!(all(&state).unwrap(), named);
+    }
+}

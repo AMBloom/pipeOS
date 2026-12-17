@@ -9,6 +9,8 @@
 //! signature file", #360): the two signature algorithms, each named as the
 //! signature file names it, and the two digests that file uses.
 
+pub mod certificate;
+pub mod password;
 pub mod tls;
 
 use std::fmt;

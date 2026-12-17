@@ -1,5 +1,6 @@
 //! The box itself: what it is, whether it is well, its name and its clock.
 
+use std::net::SocketAddr;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -101,6 +102,14 @@ fn show_clock(answer: Response) -> Done {
 pub fn announce(socket: &Path) -> Done {
     crate::announce::serve(socket).map_err(|e| {
         eprintln!("pipeos: the name cannot be answered for: {e}");
+        ExitCode::FAILURE
+    })?;
+    Ok(ExitCode::SUCCESS)
+}
+
+pub fn dashboard(socket: &Path, secure: SocketAddr, plain: SocketAddr) -> Done {
+    crate::web::serve(socket, secure, plain).map_err(|e| {
+        eprintln!("pipeos: the dashboard cannot be served: {e}");
         ExitCode::FAILURE
     })?;
     Ok(ExitCode::SUCCESS)

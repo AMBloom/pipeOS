@@ -1,0 +1,31 @@
+#!/sbin/openrc-run
+# Serves the pages a browser opens (crates/pipeos/src/web, #361). It runs as
+# pipeos, and its one special right is to open ports below 1024: 443, and 80,
+# which only says where the pages are.
+
+description="Serves the pages a browser opens"
+
+command=/usr/bin/pipeos
+command_args="dashboard"
+command_user=pipeos:pipeos
+capabilities="^cap_net_bind_service"
+no_new_privs=yes
+supervisor=supervise-daemon
+respawn_delay=2
+respawn_max=0
+# that user may not open the console
+error_log=/run/pipeos/dashboard.log
+
+depend() {
+	need pipeos-net
+	after pipeosd
+}
+
+start_pre() {
+	checkpath -f -m 0640 -o pipeos:pipeos /run/pipeos/dashboard.log
+	nft add element inet pipeos tcp_open '{ 80, 443 }'
+}
+
+stop_post() {
+	nft delete element inet pipeos tcp_open '{ 80, 443 }'
+}
