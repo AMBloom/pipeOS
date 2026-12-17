@@ -1,5 +1,8 @@
 # pipeOS W27
 
+pipeOS is a small office server that runs from a USB stick. The site,
+<https://pipe.online/pipeos>, says what it does and how to get it.
+
 This branch (`next`) is where the next version of pipeOS is built. It is named
 W27, for the Winter 2027 release. It started
 empty on 2026-12-10. Parts of the current version are brought in one at a time,
