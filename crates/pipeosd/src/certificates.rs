@@ -22,6 +22,10 @@ pub const SHARED: &str = "pipeos.local";
 /// as long.
 const MAKE_AGAIN: Seconds = 365 * 24 * 60 * 60;
 
+/// How old an authority may be: it lasts ten years, and the certificates it
+/// signs over two.
+const AUTHORITY_AGAIN: Seconds = 7 * 365 * 24 * 60 * 60;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Kept {
@@ -31,6 +35,8 @@ struct Kept {
     key: String,
     /// When the certificate was made.
     made: Seconds,
+    /// When the authority was made.
+    authority_made: Seconds,
 }
 
 /// One at a time, so that two askers never make two authorities.
@@ -57,9 +63,12 @@ pub fn all(state: &State) -> Result<Vec<Certificate>, String> {
 
     let mut changed = false;
     for name in &names {
-        let fresh = |kept: &Kept| now >= kept.made && now - kept.made < MAKE_AGAIN;
-        if !kept.get(name).is_some_and(fresh) {
-            let new = make(name, kept.get(name), now).map_err(|e| e.to_string())?;
+        // one from the future was made while the clock was wrong
+        let since = |made: Seconds| now.checked_sub(made);
+        let good = |kept: &&Kept| since(kept.authority_made).is_some_and(|age| age < AUTHORITY_AGAIN);
+        let before = kept.get(name).filter(good);
+        if !before.is_some_and(|kept| since(kept.made).is_some_and(|age| age < MAKE_AGAIN)) {
+            let new = make(name, before, now).map_err(|e| e.to_string())?;
             kept.insert(name.clone(), new);
             changed = true;
         }
@@ -97,6 +106,7 @@ fn make(name: &str, before: Option<&Kept>, now: Seconds) -> Result<Kept, crypto:
         certificate: made.certificate,
         key: made.key,
         made: now,
+        authority_made: before.map_or(now, |kept| kept.authority_made),
     })
 }
 

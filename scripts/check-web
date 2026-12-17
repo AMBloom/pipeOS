@@ -1,8 +1,8 @@
 #!/bin/sh
-# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ scripts/door-stand-ins image/tools.lock scripts/c-compiler scripts/fetch-packages
+# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ scripts/door-stand-ins scripts/in-firefox image/tools.lock scripts/c-compiler scripts/fetch-packages
 #
 # The dashboard, as built for the box and asked over the network as a browser
-# asks it (#361, #391). Needs curl and openssl.
+# asks it (#361, #391). Needs curl, openssl and firefox.
 set -eu
 cd "$(dirname "$0")/.."
 . scripts/door-stand-ins
@@ -73,6 +73,21 @@ post sam /users/role -d 'name=Ben&role=viewer' >/dev/null
     && [ "$(get ada /)" = 303 ] && r=ok || r=no
 row "changing an account or removing it ends its sessions at once" "$r"
 
+# the old password, sent again and again while it is being changed
+again; post sam /sign-in -d 'name=Sam&password=four+ordinary+words' >/dev/null
+olds=''
+for late in 1 2 3 4 5 6 7 8; do
+    { sleep "0.$late"; post "late$late" /sign-in -d 'name=Sam&password=four+ordinary+words' -o /dev/null -D /dev/null >/dev/null; } &
+    olds="$olds $!"
+done
+post sam /me/password -d 'now=four+ordinary+words&password=five+ordinary+words' >/dev/null
+for old in $olds; do wait "$old"; done
+[ "$(get sam /)" = 200 ] && r=ok || r=no
+for late in 1 2 3 4 5 6 7 8; do [ "$(get "late$late" /)" = 303 ] || r=no; done
+again; post sam /sign-in -d 'name=Sam&password=five+ordinary+words' >/dev/null
+post sam /me/password -d 'now=five+ordinary+words&password=four+ordinary+words' >/dev/null
+row "nobody who signs in with the old password while it is being changed stays signed in" "$r"
+
 again; post sam /sign-in -d 'name=Sam&password=four+ordinary+words' >/dev/null
 post sam /users/remove -d 'name=Sam' >/dev/null; grep -q 'the last one' "$t/page" && a=ok || a=no
 post sam /users/role -d 'name=Ben&role=owner' >/dev/null
@@ -119,7 +134,9 @@ row "someone not signed in has ten tries at a password in a minute" "$r"
 tls() { echo | openssl s_client -connect "$secure" -servername pipeos.local "$@" 2>&1; }
 tls -groups X25519MLKEM768 | grep -q 'Negotiated TLS1.3 group: X25519MLKEM768' \
     && ! tls -groups X25519 | grep -q 'Cipher is TLS' && ! tls -tls1_2 | grep -q 'Cipher is E' && r=ok || r=no
-row "the connection uses the post-quantum exchange, and nothing without it or older is spoken" "$r"
+mkdir "$t/firefox"; how=$(scripts/in-firefox "$site/" "$t/firefox" 2>&1) || true
+case $how in mlkem768x25519\ *) ;; *) r=no; echo "Firefox: $how" ;; esac
+row "Firefox connects with the post-quantum exchange, and nothing without it or older is spoken" "$r"
 
 curl -s -D "$t/head" -o /dev/null -H 'Host: desk.local' "http://$plain/users"
 grep -qi '^location: https://desk.local:18443/' "$t/head" && r=ok || r=no

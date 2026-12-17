@@ -8,8 +8,6 @@
 //! it comes the recovery code, which is shown that once.
 
 use std::sync::{Mutex, PoisonError};
-use std::thread;
-use std::time::Duration;
 
 use crypto::password;
 use door::{Account, Role, Secret};
@@ -30,9 +28,6 @@ const OWNERS: usize = 2;
 /// More than an office needs on one box, and few enough to read at each ask.
 const MOST: usize = 100;
 
-/// What a wrong password or code costs whoever gave it.
-const WRONG: Duration = Duration::from_secs(1);
-
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Saved {
@@ -41,6 +36,10 @@ struct Saved {
     recovery: String,
     /// Each time the code was used, in seconds since 1970.
     recovered: Vec<u64>,
+    /// Whether an Owner said that they have the code on paper.
+    code_kept: bool,
+    /// How many changes there have been to any account.
+    changes: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -49,6 +48,8 @@ struct Kept {
     name: String,
     role: Role,
     password: String,
+    /// The number of the last change to this account.
+    change: u64,
 }
 
 impl Kept {
@@ -56,6 +57,7 @@ impl Kept {
         Account {
             name: self.name.clone(),
             role: self.role,
+            change: self.change,
         }
     }
 }
@@ -68,6 +70,15 @@ impl Saved {
             .iter_mut()
             .find(|kept| kept.name.to_lowercase() == name)
             .ok_or_else(|| "there is no account with that name".into())
+    }
+
+    /// Writes down that an account changed: whoever is signed in to it is
+    /// not any more.
+    fn changed(&mut self, name: &str) -> Result<(), String> {
+        self.changes += 1;
+        let number = self.changes;
+        self.find(name)?.change = number;
+        Ok(())
     }
 
     fn owners(&self) -> usize {
@@ -94,15 +105,13 @@ static CHANGING: Mutex<()> = Mutex::new(());
 static CHECKING: Mutex<()> = Mutex::new(());
 
 fn is(kept: &str, given: &str) -> bool {
-    let right = {
-        let _one = CHECKING.lock().unwrap_or_else(PoisonError::into_inner);
-        password::matches(kept, given)
-    };
-    if !right {
-        thread::sleep(if cfg!(test) { Duration::ZERO } else { WRONG });
-    }
-    right
+    let _one = CHECKING.lock().unwrap_or_else(PoisonError::into_inner);
+    password::matches(kept, given)
 }
+
+/// Everything that is said about accounts: who has one, each time the
+/// recovery code was used, and whether somebody has the code on paper.
+pub type Listed = (Vec<Account>, Vec<u64>, bool);
 
 impl Accounts {
     /// The caller has made sure that the saved state is there to be read: a
@@ -127,10 +136,10 @@ impl Accounts {
         Ok(done)
     }
 
-    /// Who has an account, and each time the recovery code was used.
-    pub fn list(&self) -> Result<(Vec<Account>, Vec<u64>), String> {
+    pub fn list(&self) -> Result<Listed, String> {
         let saved = self.read()?;
-        Ok((saved.accounts.iter().map(Kept::shown).collect(), saved.recovered))
+        let accounts = saved.accounts.iter().map(Kept::shown).collect();
+        Ok((accounts, saved.recovered, saved.code_kept))
     }
 
     /// Makes the first account on an unclaimed box, its Owner's. Returns the
@@ -141,7 +150,9 @@ impl Accounts {
             if !saved.accounts.is_empty() {
                 return Err("this box has an Owner already".into());
             }
+            let name = account.name.clone();
             saved.accounts.push(account);
+            saved.changed(&name)?;
             new_code(saved)
         })
     }
@@ -156,6 +167,12 @@ impl Accounts {
             Err(_) => (nobody, None),
         };
         let right = is(&kept, password.text());
+        // checking takes a while: if the account was changed meanwhile, it is
+        // the new password that counts
+        let account = match self.read()?.find(name) {
+            Ok(now) if now.password == kept => account,
+            _ => None,
+        };
         account
             .filter(|_| right)
             .ok_or_else(|| "that name and password do not belong together".into())
@@ -175,7 +192,7 @@ impl Accounts {
             }
             account.password = kept;
             saved.recovered.push(clock::now());
-            Ok(())
+            saved.changed(name)
         })
     }
 
@@ -186,6 +203,14 @@ impl Accounts {
                 return Err("this box has no Owner yet".into());
             }
             new_code(saved)
+        })
+    }
+
+    /// An Owner has the code on paper.
+    pub fn code_is_kept(&self) -> Result<(), String> {
+        self.change(|saved| {
+            saved.code_kept = true;
+            Ok(())
         })
     }
 
@@ -202,8 +227,9 @@ impl Accounts {
                 return Err(format!("a box has {MOST} accounts at most"));
             }
             saved.room_for(role)?;
+            let name = account.name.clone();
             saved.accounts.push(account);
-            Ok(())
+            saved.changed(&name)
         })
     }
 
@@ -214,6 +240,7 @@ impl Accounts {
                 saved.room_for(role)?;
             }
             saved.find(name)?.role = role;
+            saved.changed(name)?;
             an_owner_is_left(saved)
         })
     }
@@ -222,7 +249,7 @@ impl Accounts {
         let kept = kept_password(password)?;
         self.change(|saved| {
             saved.find(name)?.password = kept;
-            Ok(())
+            saved.changed(name)
         })
     }
 
@@ -242,6 +269,11 @@ fn an_owner_is_left(saved: &mut Saved) -> Result<(), String> {
     Ok(())
 }
 
+/// What long passwords that are easy to guess are made of.
+const OFTEN_TRIED: &[&str] = &[
+    "password", "passw0rd", "123456", "654321", "qwerty", "asdfgh", "abcdef", "letmein", "iloveyou", "pipeos",
+];
+
 fn kept_password(password: &Secret) -> Result<String, String> {
     let text = password.text();
     if text.chars().count() < SHORTEST {
@@ -249,6 +281,12 @@ fn kept_password(password: &Secret) -> Result<String, String> {
     }
     if text.len() > LONGEST {
         return Err(format!("a password has {LONGEST} characters at most"));
+    }
+    let mut different: Vec<char> = text.to_lowercase().chars().collect();
+    different.sort_unstable();
+    different.dedup();
+    if different.len() < 5 || OFTEN_TRIED.iter().any(|often| text.to_lowercase().contains(often)) {
+        return Err("that password is one of the first that somebody would try".into());
     }
     password::keep(text).map_err(|e| e.to_string())
 }
@@ -262,6 +300,7 @@ fn new_account(name: &str, role: Role, password: &Secret) -> Result<Kept, String
         name: name.into(),
         role,
         password: kept_password(password)?,
+        change: 0,
     })
 }
 
@@ -303,6 +342,7 @@ fn new_code(saved: &mut Saved) -> Result<Secret, String> {
         ));
     }
     let code = code.join(" ");
+    saved.code_kept = false;
     saved.recovery = password::keep(&code).map_err(|e| e.to_string())?;
     Ok(Secret::new(code))
 }
@@ -348,6 +388,7 @@ mod tests {
         assert_eq!(accounts.sign_in(" sam ", &secret(GOOD)).unwrap().role, Role::Owner);
         let wrong = accounts.sign_in("Sam", &secret("four ordinary word")).unwrap_err();
         assert_eq!(accounts.sign_in("Eve", &secret(GOOD)).unwrap_err(), wrong);
+        assert!(accounts.add("Ben", Role::Viewer, &secret("Password1234")).is_err());
     }
 
     #[test]
@@ -396,6 +437,9 @@ mod tests {
     fn what_is_saved_holds_no_password_and_no_code() {
         let accounts = unclaimed("saved");
         let code = accounts.first_owner("Sam", &secret(GOOD)).unwrap();
+        let before = accounts.list().unwrap().0[0].change;
+        accounts.set_password("Sam", &secret(GOOD)).unwrap();
+        assert!(accounts.list().unwrap().0[0].change > before);
         let saved = serde_json::to_string(&accounts.read().unwrap()).unwrap();
         assert!(!saved.contains(GOOD) && !saved.contains(code.text()));
         assert!(accounts.set_password("Sam", &secret("too short")).is_err());

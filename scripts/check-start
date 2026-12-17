@@ -242,6 +242,12 @@ else:
 END
         ask() { theirs python3 -I /run/ask.py ask "$@"; }
         sleep 5 # the box looks at its addresses every few seconds
+        theirs python3 -I -c "
+import ssl, urllib.request
+trusting = ssl._create_unverified_context()
+page = urllib.request.urlopen(\"https://192.168.77.1/\", context=trusting, timeout=10)
+print(\"page:\", page.status, page.url, \"Name this box\" in page.read().decode())"
+        echo "the dashboard is: $(ps -o user,args | grep "[p]ipeos dashboard" | grep -v supervise | cut -d" " -f1 | sort -u)"
         theirs python3 -I /run/ask.py listen > /run/heard & listener=$!
         until grep -q listening /run/heard; do sleep 1; done
         ask pipeos.local 192.168.77.2 5353
@@ -251,12 +257,6 @@ END
         ask front-office.local 192.168.77.2 0
         ask pipeos.local 192.168.77.2 5353
         ask front-office.local 203.0.113.2 5353
-        theirs python3 -I -c "
-import ssl, urllib.request
-trusting = ssl._create_unverified_context()
-page = urllib.request.urlopen(\"https://192.168.77.1/\", context=trusting, timeout=10)
-print(\"page:\", page.status, page.url, \"Name this box\" in page.read().decode())"
-        echo "the dashboard is: $(ps -o user,args | grep "[p]ipeos dashboard" | grep -v supervise | cut -d" " -f1 | sort -u)"
         touch /run/heard-enough; wait "$listener"; cat /run/heard
         nft delete table inet pipeos
         try "outside, no rules" 203.0.113.1 4430' "$img" "$t/net.log" >/dev/null || true

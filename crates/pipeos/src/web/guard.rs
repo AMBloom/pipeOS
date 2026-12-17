@@ -6,6 +6,7 @@ use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use crypto::{password, sha256};
+use door::Account;
 
 /// How long a person stays signed in, whatever they do meanwhile.
 pub const LONGEST_SESSION: Duration = Duration::from_secs(12 * 60 * 60);
@@ -13,42 +14,49 @@ pub const LONGEST_SESSION: Duration = Duration::from_secs(12 * 60 * 60);
 /// More than a hundred accounts on a few devices each.
 const MOST_SESSIONS: usize = 1000;
 
+/// Somebody's session: whose, and the number their account had when they
+/// signed in. After any change to the account it has another, and then this
+/// is nobody's session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Session {
+    name: String,
+    change: u64,
+    began: Instant,
+}
+
 /// The people who are signed in. Only a digest of what each browser holds is
 /// kept, and none of it outlives this program.
 #[derive(Debug, Default)]
-pub struct Sessions(BTreeMap<[u8; 32], (String, Instant)>);
+pub struct Sessions(BTreeMap<[u8; 32], Session>);
 
 impl Sessions {
     /// Begins a session. Returns what the browser is to show.
-    pub fn begin(&mut self, name: &str) -> Result<String, crypto::Failed> {
-        self.0.retain(|_, (_, began)| began.elapsed() < LONGEST_SESSION);
+    pub fn begin(&mut self, account: &Account) -> Result<String, crypto::Failed> {
+        self.0.retain(|_, session| session.began.elapsed() < LONGEST_SESSION);
         if self.0.len() >= MOST_SESSIONS {
-            let oldest = self
-                .0
-                .iter()
-                .min_by_key(|(_, (_, began))| *began)
-                .map(|(token, _)| *token);
-            oldest.and_then(|token| self.0.remove(&token));
+            let oldest = self.0.iter().min_by_key(|(_, session)| session.began);
+            oldest.map(|(token, _)| *token).and_then(|token| self.0.remove(&token));
         }
         let token = password::token()?;
-        self.0.insert(sha256(token.as_bytes()), (name.into(), Instant::now()));
+        let session = Session {
+            name: account.name.clone(),
+            change: account.change,
+            began: Instant::now(),
+        };
+        self.0.insert(sha256(token.as_bytes()), session);
         Ok(token)
     }
 
-    /// Whose session it is.
-    pub fn whose(&self, token: &str) -> Option<&str> {
-        let (name, began) = self.0.get(&sha256(token.as_bytes()))?;
-        (began.elapsed() < LONGEST_SESSION).then_some(name)
+    /// Whose session it is, of the accounts as they are now.
+    pub fn whose<'a>(&self, token: &str, accounts: &'a [Account]) -> Option<&'a Account> {
+        let session = self.0.get(&sha256(token.as_bytes()))?;
+        let fresh = session.began.elapsed() < LONGEST_SESSION;
+        let its = |account: &&Account| account.name == session.name && account.change == session.change;
+        accounts.iter().find(its).filter(|_| fresh)
     }
 
     pub fn end(&mut self, token: &str) {
         self.0.remove(&sha256(token.as_bytes()));
-    }
-
-    /// Ends every session of a person whose account changed.
-    pub fn end_all_of(&mut self, name: &str) {
-        self.0
-            .retain(|_, (whose, _)| whose.to_lowercase() != name.trim().to_lowercase());
     }
 }
 
@@ -87,20 +95,24 @@ impl Limit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use door::Role;
 
     #[test]
-    fn a_changed_account_loses_its_sessions_and_others_keep_theirs() {
+    fn a_session_is_of_an_account_as_it_was_when_it_began() {
+        let account = |name: &str, change| Account {
+            name: name.into(),
+            role: Role::Viewer,
+            change,
+        };
         let mut sessions = Sessions::default();
-        let (sam, again, ben) = (
-            sessions.begin("Sam").unwrap(),
-            sessions.begin("Sam").unwrap(),
-            sessions.begin("Ben").unwrap(),
-        );
-        assert_eq!(sessions.whose(&sam), Some("Sam"));
-        sessions.end_all_of("sam");
-        assert_eq!((sessions.whose(&sam), sessions.whose(&again)), (None, None));
-        assert_eq!(sessions.whose(&ben), Some("Ben"));
-        assert_eq!(sessions.whose("x"), None);
+        let (sam, ben) = (account("Sam", 1), account("Ben", 2));
+        let (one, two) = (sessions.begin(&sam).unwrap(), sessions.begin(&ben).unwrap());
+        let before = [sam.clone(), ben.clone()];
+        assert_eq!(sessions.whose(&one, &before), Some(&sam));
+        let after = [account("Sam", 3), ben.clone()];
+        assert_eq!(sessions.whose(&one, &after), None);
+        assert_eq!(sessions.whose(&two, &after), Some(&ben));
+        assert_eq!(sessions.whose("x", &after), None);
     }
 
     #[test]

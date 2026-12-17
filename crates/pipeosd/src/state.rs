@@ -15,6 +15,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use release::Version;
 use serde::{Deserialize, Serialize};
@@ -171,6 +172,9 @@ impl State {
             self.read(part)?;
         }
         fs::create_dir_all(&self.dir)?;
+        // one at a time: two at once would take away each other's file
+        static PROBING: Mutex<()> = Mutex::new(());
+        let _one = PROBING.lock().unwrap_or_else(PoisonError::into_inner);
         let probe = self.dir.join(".written");
         File::create(&probe)?.sync_all()?;
         fs::remove_file(&probe)?;

@@ -1,7 +1,8 @@
 //! The certificates a browser is shown (`docs/cluster.md` section 8).
 //!
-//! Each name has an authority of its own, which can sign for that name and
-//! for no other: a device told to trust it trusts it for nothing else. They
+//! Each name has an authority of its own, which can sign for that name (and
+//! names under it, which is the least a certificate can say) and for no other
+//! name or address: a device told to trust it trusts it for nothing else. They
 //! are classical (ECDSA with P-256), because browsers accept no other kind.
 
 use aws_lc_rs::encoding::AsDer;
@@ -50,12 +51,24 @@ pub fn authority(name: &str, now: u64) -> Result<Made, Failed> {
             &sequence(&[&[0x01, 0x01, 0xff], &[0x02, 0x01, 0x00]]),
         ),
         extension(&[0x55, 0x1d, 0x0f], true, &[0x03, 0x02, 0x01, 0x06]),
-        // only for this name
+        // only for this name, and for no IPv4 or IPv6 address at all
         extension(
             &[0x55, 0x1d, 0x1e],
             true,
-            &sequence(&[&tagged(0xa0, &sequence(&[&tagged(0x82, name.as_bytes())]))]),
+            &sequence(&[
+                &tagged(0xa0, &sequence(&[&tagged(0x82, name.as_bytes())])),
+                &tagged(
+                    0xa1,
+                    &[
+                        sequence(&[&tagged(0x87, &[0; 8])]),
+                        sequence(&[&tagged(0x87, &[0; 32])]),
+                    ]
+                    .concat(),
+                ),
+            ]),
         ),
+        // and only for servers
+        for_servers(),
         extension(&[0x55, 0x1d, 0x0e], false, &tagged(0x04, &sha256(&itself)[..20])),
     ];
     let who = format!("pipeOS authority for {name}");
@@ -82,12 +95,7 @@ pub fn signed_by(authority: &Made, name: &str, now: u64) -> Result<Made, Failed>
         extension(&[0x55, 0x1d, 0x11], false, &sequence(&[&tagged(0x82, name.as_bytes())])),
         extension(&[0x55, 0x1d, 0x13], true, &sequence(&[])),
         extension(&[0x55, 0x1d, 0x0f], true, &[0x03, 0x02, 0x07, 0x80]),
-        // for a server
-        extension(
-            &[0x55, 0x1d, 0x25],
-            false,
-            &sequence(&[&tagged(0x06, &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01])]),
-        ),
+        for_servers(),
         extension(
             &[0x55, 0x1d, 0x23],
             false,
@@ -106,6 +114,12 @@ pub fn signed_by(authority: &Made, name: &str, now: u64) -> Result<Made, Failed>
         certificate: pem("CERTIFICATE", &der),
         key: pem("PRIVATE KEY", &secret),
     })
+}
+
+/// The extension that says a certificate is for servers.
+fn for_servers() -> Vec<u8> {
+    let server = tagged(0x06, &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01]);
+    extension(&[0x55, 0x1d, 0x25], false, &sequence(&[&server]))
 }
 
 fn new_key() -> Result<(EcdsaKeyPair, Vec<u8>), Failed> {

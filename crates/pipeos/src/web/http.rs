@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
-use std::time::Instant;
 
 /// The longest request line and headers together.
 const LONGEST_HEAD: usize = 16 * 1024;
@@ -27,8 +26,8 @@ pub struct Asked {
 pub type Unread = Option<u16>;
 
 impl Asked {
-    /// Reads a request, until `until` at the latest.
-    pub fn read(from: &mut impl Read, until: Instant) -> Result<Self, Unread> {
+    /// Reads a request. How long it may take is the connection's to say.
+    pub fn read(from: &mut impl Read) -> Result<Self, Unread> {
         let mut held = Vec::new();
         let end = loop {
             if let Some(end) = held.windows(4).position(|four| four == b"\r\n\r\n") {
@@ -37,7 +36,7 @@ impl Asked {
             if held.len() > LONGEST_HEAD {
                 return Err(Some(431));
             }
-            more(from, &mut held, until)?;
+            more(from, &mut held)?;
         };
         let mut asked = Self::head(&held[..end]).ok_or(Some(400))?;
         if asked.headers.contains_key("transfer-encoding") {
@@ -53,7 +52,7 @@ impl Asked {
         }
         let mut body = held.split_off(end + 4);
         while body.len() < length {
-            more(from, &mut body, until)?;
+            more(from, &mut body)?;
         }
         body.truncate(length);
         asked.form = form(&body).ok_or(Some(400))?;
@@ -110,10 +109,7 @@ impl Asked {
     }
 }
 
-fn more(from: &mut impl Read, held: &mut Vec<u8>, until: Instant) -> Result<(), Unread> {
-    if Instant::now() >= until {
-        return Err(Some(408));
-    }
+fn more(from: &mut impl Read, held: &mut Vec<u8>) -> Result<(), Unread> {
     let mut piece = [0; 4096];
     match from.read(&mut piece) {
         Ok(0) | Err(_) => Err(None),
@@ -201,7 +197,6 @@ impl Answer {
             400 => "Bad Request",
             403 => "Forbidden",
             404 => "Not Found",
-            408 => "Request Timeout",
             413 => "Content Too Large",
             421 => "Misdirected Request",
             429 => "Too Many Requests",
@@ -248,10 +243,9 @@ impl Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     fn read(text: &str) -> Result<Asked, Unread> {
-        Asked::read(&mut text.as_bytes(), Instant::now() + Duration::from_secs(5))
+        Asked::read(&mut text.as_bytes())
     }
 
     #[test]

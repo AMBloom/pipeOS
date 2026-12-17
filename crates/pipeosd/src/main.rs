@@ -403,6 +403,7 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
         | Request::SignIn { .. }
         | Request::Recover { .. }
         | Request::NewRecoveryCode {}
+        | Request::RecoveryCodeKept {}
         | Request::AddAccount { .. }
         | Request::SetRole { .. }
         | Request::SetPassword { .. }
@@ -434,14 +435,19 @@ fn about_accounts(request: &Request, settings: &Settings) -> Result<Response, St
             return Ok(Response::SignedIn { account });
         }
         Request::Recover { code, name, password } => accounts.recover(code, name, password)?,
+        Request::RecoveryCodeKept {} => accounts.code_is_kept()?,
         Request::AddAccount { name, role, password } => accounts.add(name, *role, password)?,
         Request::SetRole { name, role } => accounts.set_role(name, *role)?,
         Request::SetPassword { name, password } => accounts.set_password(name, password)?,
         Request::RemoveAccount { name } => accounts.remove(name)?,
         _ => {}
     }
-    let (accounts, recovered) = accounts.list()?;
-    Ok(Response::Accounts { accounts, recovered })
+    let (accounts, recovered, code_kept) = accounts.list()?;
+    Ok(Response::Accounts {
+        accounts,
+        recovered,
+        code_kept,
+    })
 }
 
 fn make_stick(id: &str, settings: &Settings) -> Result<(), String> {

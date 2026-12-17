@@ -83,6 +83,9 @@ pub struct Account {
     pub name: String,
     /// What they may do.
     pub role: Role,
+    /// Another number after each change to the account, so that whoever signed
+    /// in before the change is not taken for signed in after it.
+    pub change: u64,
 }
 
 /// A certificate for one name, and its key.
@@ -190,7 +193,8 @@ pub enum Request {
         /// Their password.
         password: Secret,
     },
-    /// Is this that person's password? A wrong one takes a second longer.
+    /// Is this that person's password? Whoever asks for a stranger sees to it
+    /// that they cannot ask often.
     SignIn {
         /// The name typed.
         name: String,
@@ -208,6 +212,8 @@ pub enum Request {
     },
     /// Make a new recovery code, and end the old one.
     NewRecoveryCode {},
+    /// An Owner has the recovery code on paper.
+    RecoveryCodeKept {},
     /// Add an account.
     AddAccount {
         /// The person's name.
@@ -371,6 +377,8 @@ pub enum Response {
         accounts: Vec<Account>,
         /// Each time the recovery code was used, in seconds since 1970.
         recovered: Vec<u64>,
+        /// Whether an Owner said that they have the recovery code on paper.
+        code_kept: bool,
     },
     /// The answer to [`Request::FirstOwner`] and
     /// [`Request::NewRecoveryCode`]. It is not kept, and not said again.

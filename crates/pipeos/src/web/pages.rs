@@ -1,17 +1,24 @@
 //! The pages themselves. Whether someone may open one was settled before
 //! (`routes.rs`).
 
-use door::{Account, Request, Response, Role, Secret, Verdict};
+use door::{Account, Request, Response, Role, Secret};
 
 use super::html::{alone, esc, field, group, icon, is_owner, page, picture, problem, row};
 use super::http::{Answer, Asked};
-use super::{NOT_AN_ANSWER, Web, held};
+use super::{Accounts, NOT_AN_ANSWER, Web, held};
 
 /// A page that says why there is no other.
 pub fn sorry(status: u16, why: &str) -> Answer {
     let body = hero("", "That did not work", why)
         + r#"<div class="go"><a class="btn" href="/">Back to the first page</a></div>"#;
     Answer::page(status, alone("That did not work", None, &body))
+}
+
+/// The same when the box itself could not do its part. Why is for the log:
+/// whoever reads the page may be anyone.
+pub fn not_now(why: &str) -> Answer {
+    eprintln!("pipeos: a page was not shown: {why}");
+    sorry(503, "The box could not do that just now. Try again in a moment.")
 }
 
 /// The files every page uses, which are in this program.
@@ -55,7 +62,7 @@ const NEW_PASSWORD: &str = r#"autocomplete="new-password" minlength="12""#;
 const STEPS: usize = 4;
 
 impl Web {
-    pub(super) fn open_page(&self, asked: &Asked, who: Option<&Account>, accounts: &[Account]) -> Answer {
+    pub(super) fn open_page(&self, asked: &Asked, who: Option<&Account>, accounts: &Accounts) -> Answer {
         let done = match (asked.method.as_str(), asked.path.as_str(), who) {
             ("GET", "/setup", _) => Ok(self.setup_name("")),
             ("POST", "/setup/name", _) => self.give_name(asked),
@@ -66,40 +73,46 @@ impl Web {
             ("POST", "/sign-in", _) => self.sign_in(asked),
             ("GET", "/recover", _) => Ok(recover_page("", "")),
             ("POST", "/recover", _) => Ok(self.recover(asked)),
-            ("GET", "/", Some(who)) => Ok(self.home(who)),
+            ("GET", "/", Some(who)) => Ok(self.home(who, accounts)),
             ("GET", "/me", Some(who)) => Ok(self.me(who, "")),
             ("POST", "/me/password", Some(who)) => Ok(self.my_password(who, asked)),
             ("POST", "/sign-out", Some(_)) => {
                 held(&self.sessions).end(asked.cookie(super::COOKIE).unwrap_or_default());
                 Ok(Answer::go_to("/sign-in"))
             }
+            ("POST", "/recovery-code/kept", Some(_)) => self.ask(&Request::RecoveryCodeKept {}).map(|_| {
+                let then = if asked.typed("then") == "setup" {
+                    "/setup/done"
+                } else {
+                    "/users"
+                };
+                Answer::go_to(then)
+            }),
             ("GET", "/setup/done", Some(_)) => Ok(self.ready()),
-            ("GET", "/users", Some(who)) => self.users(who, accounts, ""),
+            ("GET", "/users", Some(who)) => Ok(self.users(who, accounts, "")),
             ("POST", "/users/add", Some(who)) => {
                 let add = role(asked.typed("role")).map(|role| Request::AddAccount {
                     name: asked.typed("name").into(),
                     role,
                     password: secret(asked, "password"),
                 });
-                self.change_users(who, accounts, add, "")
+                self.change_users(who, accounts, add)
             }
             ("POST", "/users/role", Some(who)) => {
-                let name = asked.typed("name").to_string();
                 let set = role(asked.typed("role")).map(|role| Request::SetRole {
-                    name: name.clone(),
+                    name: asked.typed("name").into(),
                     role,
                 });
-                self.change_users(who, accounts, set, &name)
+                self.change_users(who, accounts, set)
             }
             ("POST", "/users/remove", Some(who)) => {
-                let name = asked.typed("name").to_string();
-                let remove = Request::RemoveAccount { name: name.clone() };
-                self.change_users(who, accounts, Ok(remove), &name)
+                let name = asked.typed("name").into();
+                self.change_users(who, accounts, Ok(Request::RemoveAccount { name }))
             }
             ("POST", "/users/recovery-code", Some(_)) => self.new_code(),
             _ => Ok(sorry(404, "There is no such page.")),
         };
-        done.unwrap_or_else(|why| sorry(503, &why))
+        done.unwrap_or_else(|why| not_now(&why))
     }
 
     fn name_or_default(&self) -> String {
@@ -144,7 +157,9 @@ impl Web {
         };
         match self.ask(&request) {
             Ok(Response::RecoveryCode { code }) => {
-                Ok(self.signed_in(name, code_page(&code, "/setup/done", Some((3, STEPS)))))
+                let accounts = self.accounts()?;
+                let account = accounts.people.first().ok_or(NOT_AN_ANSWER)?;
+                Ok(self.signed_in(account, code_page(&code, "setup", Some((3, STEPS)))))
             }
             Ok(_) => Err(NOT_AN_ANSWER.into()),
             Err(why) => Ok(setup_you(name, &why)),
@@ -209,10 +224,11 @@ impl Web {
             name: asked.typed("name").into(),
             password: secret(asked, "password"),
         };
-        match self.ask(&request) {
-            Ok(Response::SignedIn { account }) => Ok(self.signed_in(&account.name, Answer::go_to("/"))),
+        match self.ask_with_password(&request) {
+            Ok(Response::SignedIn { account }) => Ok(self.signed_in(&account, Answer::go_to("/"))),
             Ok(_) => Err(NOT_AN_ANSWER.into()),
-            Err(why) => Ok(self.sign_in_page("Sign in to this box.", asked.typed("name"), &why)),
+            Err(None) => Ok(too_many()),
+            Err(Some(why)) => Ok(self.sign_in_page("Sign in to this box.", asked.typed("name"), &why)),
         }
     }
 
@@ -223,29 +239,25 @@ impl Web {
             name: name.into(),
             password: secret(asked, "password"),
         };
-        if let Err(why) = self.ask(&request) {
-            return recover_page(name, &why);
+        match self.ask_with_password(&request) {
+            Ok(_) => {}
+            Err(None) => return too_many(),
+            Err(Some(why)) => return recover_page(name, &why),
         }
-        held(&self.sessions).end_all_of(name);
         self.sign_in_page("Your password is changed. Sign in with the new one.", name, "")
     }
 
     // ---- the pages of someone signed in
 
-    fn health(&self) -> Result<(), String> {
-        match self.ask_within(&Request::Health {}, door::HEALTH_LIMIT + door::TIMEOUT)? {
-            Response::Health {
-                verdict: Verdict::Pass {},
-            } => Ok(()),
-            Response::Health {
-                verdict: Verdict::Fail { check, reason },
-            } => Err(format!("{check}: {reason}")),
-            _ => Err(NOT_AN_ANSWER.into()),
-        }
-    }
-
-    fn home(&self, who: &Account) -> Answer {
-        let well = self.health();
+    fn home(&self, who: &Account, accounts: &Accounts) -> Answer {
+        // why is said to an Owner only: it can name files and disks
+        let well = self.health().map_err(|why| {
+            if is_owner(who) {
+                why
+            } else {
+                "An Owner of this box can see why".into()
+            }
+        });
         let mut needs = String::new();
         let mut checks = match &well {
             Ok(()) => row(&icon("yes", "ok"), "Health", "Every check passed", ""),
@@ -260,13 +272,20 @@ impl Web {
         }
         checks += &row(&icon("yes", "ok"), "Version", &release::Version::built_as_text(), "");
         if is_owner(who)
-            && let Ok((_, recovered)) = self.accounts()
-            && let Some(last) = recovered.last()
+            && let Some(last) = accounts.recovered.last()
         {
             needs += &row(
                 &icon("key", ""),
                 "The recovery code was used",
                 &format!("Last on {}", moment(*last)),
+                r#"<a class="btn" href="/users">See users</a>"#,
+            );
+        }
+        if is_owner(who) && !accounts.code_kept {
+            needs += &row(
+                &icon("key", ""),
+                "Nobody has the recovery code on paper",
+                "Make a new one, and write it down",
                 r#"<a class="btn" href="/users">See users</a>"#,
             );
         }
@@ -307,25 +326,30 @@ impl Web {
             name: who.name.clone(),
             password: secret(asked, "now"),
         };
-        if self.ask(&check).is_err() {
-            return self.me(who, "that is not your password now");
+        match self.ask_with_password(&check) {
+            Ok(_) => {}
+            Err(None) => return too_many(),
+            Err(Some(_)) => return self.me(who, "that is not your password now"),
         }
         let change = Request::SetPassword {
             name: who.name.clone(),
             password: secret(asked, "password"),
         };
-        if let Err(why) = self.ask(&change) {
-            return self.me(who, &why);
+        let changed = match self.ask(&change) {
+            Ok(Response::Accounts { accounts, .. }) => accounts.into_iter().find(|account| account.name == who.name),
+            Ok(_) => None,
+            Err(why) => return self.me(who, &why),
+        };
+        // signed out everywhere by the change, and in again here
+        match changed {
+            Some(account) => self.signed_in(&account, Answer::go_to("/me")),
+            None => Answer::go_to("/sign-in"),
         }
-        // signed out everywhere else, and in again here
-        held(&self.sessions).end_all_of(&who.name);
-        self.signed_in(&who.name, Answer::go_to("/me"))
     }
 
-    fn users(&self, who: &Account, accounts: &[Account], why: &str) -> Result<Answer, String> {
-        let (_, recovered) = self.accounts()?;
+    fn users(&self, who: &Account, accounts: &Accounts, why: &str) -> Answer {
         let (mut people, mut names) = (String::new(), String::new());
-        for account in accounts {
+        for account in &accounts.people {
             let name = esc(&account.name);
             let remove = format!(
                 r#"<form method="post" action="/users/remove"><input type="hidden" name="name" value="{name}"><button class="btn" aria-label="Remove {name}">Remove</button></form>"#
@@ -343,7 +367,7 @@ impl Web {
         let button =
             r#"<form method="post" action="/users/recovery-code"><button class="btn">Make a new code</button></form>"#;
         let mut code = row(&icon("key", ""), "Recovery code", "A new one ends the old one", button);
-        for at in recovered.iter().rev() {
+        for at in accounts.recovered.iter().rev() {
             code += &row(&icon("clock", ""), "The code was used", &moment(*at), "");
         }
         let body = problem(why)
@@ -355,32 +379,25 @@ impl Web {
                 "Change",
             )
             + &group("If every Owner forgets their password", &code, "");
-        Ok(Answer::page(
-            200,
-            page(&self.name_or_default(), who, "/users", "Users", &body),
-        ))
+        Answer::page(200, page(&self.name_or_default(), who, "/users", "Users", &body))
     }
 
-    /// Asks for a change to the accounts. `whose` is signed out by it.
+    /// Asks for a change to the accounts. Whoever's it is, is signed out by it.
     fn change_users(
         &self,
         who: &Account,
-        accounts: &[Account],
+        accounts: &Accounts,
         change: Result<Request, String>,
-        whose: &str,
     ) -> Result<Answer, String> {
         match change.and_then(|request| self.ask(&request)) {
-            Ok(_) => {
-                held(&self.sessions).end_all_of(whose);
-                Ok(Answer::go_to("/users"))
-            }
-            Err(why) => self.users(who, accounts, &why),
+            Ok(_) => Ok(Answer::go_to("/users")),
+            Err(why) => Ok(self.users(who, accounts, &why)),
         }
     }
 
     fn new_code(&self) -> Result<Answer, String> {
         match self.ask(&Request::NewRecoveryCode {})? {
-            Response::RecoveryCode { code } => Ok(code_page(&code, "/users", None)),
+            Response::RecoveryCode { code } => Ok(code_page(&code, "users", None)),
             _ => Err(NOT_AN_ANSWER.into()),
         }
     }
@@ -415,7 +432,7 @@ fn code_page(code: &Secret, then: &str, step: Option<(usize, usize)>) -> Answer 
         "Keep this code",
         "The only way in if every Owner forgets their password. Nobody else has it, including us.",
     ) + &format!(
-        r#"<p class="list code">{}</p><form action="{then}" class="form"><ul class="list"><li><label class="row"><input type="checkbox" required><span class="text"><b>I have written it on paper</b><small>It is not shown again. Keep it away from the box.</small></span></label></li></ul><div class="go"><button class="btn main pill">Continue</button></div></form>"#,
+        r#"<p class="list code">{}</p><form method="post" action="/recovery-code/kept" class="form"><input type="hidden" name="then" value="{then}"><ul class="list"><li><label class="row"><input type="checkbox" required><span class="text"><b>I have written it on paper</b><small>It is not shown again. Keep it away from the box.</small></span></label></li></ul><div class="go"><button class="btn main pill">Continue</button></div></form>"#,
         lines.join("<br>")
     );
     Answer::page(200, alone("Keep this code", step, &body))
@@ -440,6 +457,10 @@ fn recover_page(name: &str, why: &str) -> Answer {
         "Change my password",
     );
     Answer::page(200, alone("Use the recovery code", None, &body))
+}
+
+fn too_many() -> Answer {
+    sorry(429, "Many people are signing in at once. Try again in a moment.")
 }
 
 fn secret(asked: &Asked, field: &str) -> Secret {
