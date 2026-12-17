@@ -7,6 +7,7 @@
 mod accounts;
 mod boot;
 mod caller;
+mod certificates;
 mod clock;
 mod hardware;
 mod health;
@@ -389,6 +390,14 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             Ok(jobs::Ran { code, output }) => Response::JobRan { code, output },
             Err(reason) => Response::Refused { reason },
         },
+        Request::Certificates {} => {
+            let made = health::data_volume_is_mounted(&places(settings))
+                .and_then(|()| certificates::all(&state::State::at(&settings.state_dir)));
+            match made {
+                Ok(certificates) => Response::Certificates { certificates },
+                Err(reason) => Response::Refused { reason },
+            }
+        }
         Request::Accounts {}
         | Request::FirstOwner { .. }
         | Request::SignIn { .. }

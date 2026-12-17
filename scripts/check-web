@@ -1,0 +1,129 @@
+#!/bin/sh
+# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ scripts/door-stand-ins image/tools.lock scripts/c-compiler scripts/fetch-packages
+#
+# The dashboard, as built for the box and asked over the network as a browser
+# asks it (#361, #391). Needs curl and openssl.
+set -eu
+cd "$(dirname "$0")/.."
+. scripts/door-stand-ins
+
+secure=127.0.0.1:18443 plain=127.0.0.1:18080
+site=https://pipeos.local:18443
+web=''
+trap 'for p in $pid $other $web; do kill -KILL "$p" 2>/dev/null; done; rm -rf "$t"' EXIT
+open_web() {
+    "$bin/pipeos" --socket "$t/door.sock" dashboard "$secure" "$plain" 2>"$t/web.log" &
+    web=$!
+    i=0
+    until curl -sk -o /dev/null --resolve "pipeos.local:18443:127.0.0.1" "$site/box.css"; do
+        i=$((i + 1)); [ "$i" -lt 100 ] || { echo "the dashboard did not start"; cat "$t/web.log"; exit 1; }
+        sleep 0.05
+    done
+}
+# a dashboard that has seen nobody yet: its limits begin again
+again() { kill "$web"; wait "$web" 2>/dev/null || true; open_web; }
+# get JAR PATH [curl's options]: the status, with the page in $t/page and
+# what came before it in $t/head
+get() {
+    jar=$t/$1 path=$2; shift 2
+    curl -sk --resolve "pipeos.local:18443:127.0.0.1" --resolve "desk.local:18443:127.0.0.1" \
+        -b "$jar" -c "$jar" -D "$t/head" -o "$t/page" -w '%{http_code}' "$@" "$site$path"
+}
+post() { jar_=$1 path_=$2; shift 2; get "$jar_" "$path_" -H "Origin: $site" -X POST "$@"; }
+
+start "$(id -u)"
+open_web
+
+# ---- setup, and the recovery code
+a=$(get none /); grep -qi '^location: /setup' "$t/head" && b=$(post none /setup/name --data-urlencode name=desk) || b=no
+c=$(post sam /setup/you --data-urlencode name=Sam --data-urlencode "password=four ordinary words")
+code=$(sed -n 's/.*<p class="list code">\([^/]*\)<br>\([^/]*\)<\/p>.*/\1 \2/p' "$t/page")
+d=$(get sam /)
+[ "$a$b$c$d" = 303303200200 ] && [ "$(echo "$code" | wc -w)" = 4 ] && grep -q 'This box' "$t/page" \
+    && [ "$(post eve /setup/you -d 'name=Eve&password=four+ordinary+words')" = 303 ] \
+    && ! grep -q Eve "$t/data/state/accounts" && r=ok || { r=no; echo "$a $b $c $d '$code'"; }
+row "a new box is named and claimed in the browser, once, and shows its first screen" "$r"
+
+# ---- every path, as every role, against the table
+post sam /users/add -d 'name=Ben&role=reviewer&password=four+ordinary+words' >/dev/null
+post sam /users/add -d 'name=Ada&role=viewer&password=four+ordinary+words' >/dev/null
+post ben /sign-in -d 'name=Ben&password=four+ordinary+words' >/dev/null
+post ada /sign-in -d 'name=Ada&password=four+ordinary+words' >/dev/null
+"$bin/pipeos" pages > "$t/table"
+echo "GET  /not/in/the/table        owner" >> "$t/table"
+wrong=''
+while read -r method path who; do
+    # leaving would end the session the next lines need
+    [ "$path" != /sign-out ] || continue
+    for person in none ada ben; do
+        got=$(get "$person" "$path" -H "Origin: $site" -X "$method")
+        refused=no
+        { [ "$got" = 403 ] || { [ "$got" = 303 ] && grep -qi '^location: /sign-in' "$t/head"; }; } && refused=yes
+        want=yes
+        case $who:$person in anyone:*|viewer:ada|viewer:ben) want=no ;; esac
+        [ "$refused" = "$want" ] || wrong="$wrong $method $path as $person: $got;"
+    done
+done < "$t/table"
+[ -z "$wrong" ] && [ "$(wc -l < "$t/table")" -gt 15 ] && [ "$(get sam /not/in/the/table)" = 404 ] && r=ok || { r=no; echo "$wrong"; }
+row "every path is asked for as every role, and the table holds; one that is not listed is the Owner's alone" "$r"
+
+# ---- accounts
+post sam /users/role -d 'name=Ben&role=viewer' >/dev/null
+[ "$(get ben /)" = 303 ] && [ "$(get ada /)" = 200 ] && post sam /users/remove -d 'name=Ada' >/dev/null \
+    && [ "$(get ada /)" = 303 ] && r=ok || r=no
+row "changing an account or removing it ends its sessions at once" "$r"
+
+again; post sam /sign-in -d 'name=Sam&password=four+ordinary+words' >/dev/null
+post sam /users/remove -d 'name=Sam' >/dev/null; grep -q 'the last one' "$t/page" && a=ok || a=no
+post sam /users/role -d 'name=Ben&role=owner' >/dev/null
+post sam /users/add -d 'name=Eve&role=owner&password=four+ordinary+words' >/dev/null
+[ "$a" = ok ] && grep -q 'two Owners at most' "$t/page" && r=ok || r=no
+row "a second Owner is added, a third is refused with the reason, and the last cannot be removed" "$r"
+
+post none /recover --data-urlencode "code=$code" -d 'name=Sam&password=another+good+one' >/dev/null
+a=$(get sam /); post sam /sign-in -d 'name=Sam&password=another+good+one' >/dev/null
+b=$(get sam /); grep -q 'recovery code was used' "$t/page" && c=ok || c=no
+post ben /sign-in -d 'name=Ben&password=four+ordinary+words' >/dev/null
+get ben / >/dev/null; grep -q 'recovery code was used' "$t/page" || c=no
+[ "$a$b$c" = 303200ok ] && r=ok || { r=no; echo "$a $b $c"; }
+row "the recovery code lets an Owner back in with no terminal, and every Owner is shown that it was used" "$r"
+post sam /users/recovery-code >/dev/null
+post none /recover --data-urlencode "code=$code" -d 'name=Sam&password=yet+another+one' >/dev/null
+grep -q 'not this box' "$t/page" && r=ok || r=no
+row "after a new recovery code is made, the old one gives nothing" "$r"
+
+# ---- the rules for every request
+again; post sam /sign-in -d 'name=Sam&password=another+good+one' >/dev/null
+before=$(cat "$t/data/state/accounts")
+a=$(get sam /users/remove -X POST -H 'Origin: https://evil.example' -d name=Ben)
+b=$(get sam /users/remove -X POST -d name=Ben)
+c=$(get sam /users/remove -X POST -H 'Origin: http://pipeos.local:18443' -d name=Ben)
+d=$(get sam / -H 'Host: evil.example')
+[ "$a$b$c$d" = 403403403421 ] && [ "$(cat "$t/data/state/accounts")" = "$before" ] && r=ok || { r=no; echo "$a $b $c $d"; }
+row "a change sent from another site, or to another name, is refused and changes nothing" "$r"
+
+get sam / >/dev/null
+for header in "content-security-policy: default-src 'none'" 'x-content-type-options: nosniff' 'x-frame-options: DENY' \
+    'referrer-policy: same-origin' 'cache-control: no-store'; do
+    grep -qi "^$header" "$t/head" || { echo "no $header"; a=missing; }
+done
+post sam /sign-in -d 'name=Sam&password=another+good+one' >/dev/null
+[ "$a" != missing ] && grep -qi '^set-cookie: __Host-.*Secure; HttpOnly; SameSite=Strict' "$t/head" && r=ok || r=no
+row "every page has the strict headers, and the cookie is for this address alone" "$r"
+
+again; i=0; last=''
+while [ "$i" -lt 11 ]; do last=$(post none /sign-in -d 'name=Sam&password=wrong'); i=$((i + 1)); done
+[ "$last" = 429 ] && r=ok || { r=no; echo "$last"; }
+row "someone not signed in has ten tries at a password in a minute" "$r"
+
+tls() { echo | openssl s_client -connect "$secure" -servername pipeos.local "$@" 2>&1; }
+tls -groups X25519MLKEM768 | grep -q 'Negotiated TLS1.3 group: X25519MLKEM768' \
+    && ! tls -groups X25519 | grep -q 'Cipher is TLS' && ! tls -tls1_2 | grep -q 'Cipher is E' && r=ok || r=no
+row "the connection uses the post-quantum exchange, and nothing without it or older is spoken" "$r"
+
+curl -s -D "$t/head" -o /dev/null -H 'Host: desk.local' "http://$plain/users"
+grep -qi '^location: https://desk.local:18443/' "$t/head" && r=ok || r=no
+row "without encryption it says only where the pages are" "$r"
+
+echo "$((n))/$n rows run"
+exit "$fail"

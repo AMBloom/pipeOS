@@ -1,0 +1,4 @@
+/* not part of the design: the strip for looking at each state */
+.preview { position: fixed; inset: auto 0 0 0; background: #000; color: #fff; padding: .3rem 1rem; display: flex; align-items: center; gap: 0 1rem; flex-wrap: wrap; font-size: .875rem; z-index: 5; }
+.preview a, .preview button { color: #fff; background: none; border: 0; font: inherit; padding: .3rem 0; text-decoration: underline; cursor: pointer; }
+.preview [aria-current] { font-weight: 700; text-decoration: none; }

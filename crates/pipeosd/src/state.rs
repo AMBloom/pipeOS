@@ -50,9 +50,18 @@ pub const ACCOUNTS: Part = Part {
     upgrade: |_, content| content,
 };
 
+/// The certificates browsers are shown, and their authorities
+/// (`certificates.rs`).
+pub const CERTIFICATES: Part = Part {
+    name: "certificates",
+    writes: 1,
+    reads: 1..=1,
+    upgrade: |_, content| content,
+};
+
 /// Every part there is. Anything else in the state directory is not saved
 /// state.
-pub const PARTS: &[&Part] = &[&NAME, &ACCOUNTS];
+pub const PARTS: &[&Part] = &[&NAME, &ACCOUNTS, &CERTIFICATES];
 
 /// A part as it lies in its file.
 #[derive(Serialize, Deserialize)]

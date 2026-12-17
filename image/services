@@ -12,6 +12,7 @@ default pipeosd
 boot pipeos-firewall
 default pipeos-net
 default pipeos-name
+default pipeos-dashboard
 default pipeos-clock
 default pipeos-look
 

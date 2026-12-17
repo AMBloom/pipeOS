@@ -1,0 +1,470 @@
+//! The pages themselves. Whether someone may open one was settled before
+//! (`routes.rs`).
+
+use door::{Account, Request, Response, Role, Secret, Verdict};
+
+use super::html::{alone, esc, field, group, icon, is_owner, page, picture, problem, row};
+use super::http::{Answer, Asked};
+use super::{NOT_AN_ANSWER, Web, held};
+
+/// A page that says why there is no other.
+pub fn sorry(status: u16, why: &str) -> Answer {
+    let body = hero("", "That did not work", why)
+        + r#"<div class="go"><a class="btn" href="/">Back to the first page</a></div>"#;
+    Answer::page(status, alone("That did not work", None, &body))
+}
+
+/// The files every page uses, which are in this program.
+pub fn file(path: &str) -> Option<Answer> {
+    let (kind, body): (_, &[u8]) = match path {
+        "/box.css" => ("text/css", include_bytes!("look/box.css")),
+        "/box.js" => ("text/javascript", include_bytes!("look/box.js")),
+        "/cantarell-400.woff2" => ("font/woff2", include_bytes!("look/cantarell-400.woff2")),
+        "/cantarell-700.woff2" => ("font/woff2", include_bytes!("look/cantarell-700.woff2")),
+        _ => return None,
+    };
+    Some(Answer::file(kind, body.to_vec()).with("Cache-Control", "max-age=300".into()))
+}
+
+fn hero(picture: &str, title: &str, text: &str) -> String {
+    format!(
+        r#"<section class="hero">{picture}<h1 class="t">{}</h1><p class="quiet">{}</p></section>"#,
+        esc(title),
+        esc(text)
+    )
+}
+
+/// What is typed, and the page's main button.
+fn form(to: &str, inside: &str, button: &str) -> String {
+    form_with("btn main pill", to, inside, button)
+}
+
+/// The same with a quiet button, where a page has more than one form.
+fn small_form(to: &str, inside: &str, button: &str) -> String {
+    form_with("btn", to, inside, button)
+}
+
+fn form_with(class: &str, to: &str, inside: &str, button: &str) -> String {
+    format!(
+        r#"<form method="post" action="{to}" class="form">{inside}<div class="go"><button class="{class}">{button}</button></div></form>"#
+    )
+}
+
+const PASSWORD_HINT: &str = "12 characters or more. Four ordinary words work well.";
+const NEW_PASSWORD: &str = r#"autocomplete="new-password" minlength="12""#;
+const STEPS: usize = 4;
+
+impl Web {
+    pub(super) fn open_page(&self, asked: &Asked, who: Option<&Account>, accounts: &[Account]) -> Answer {
+        let done = match (asked.method.as_str(), asked.path.as_str(), who) {
+            ("GET", "/setup", _) => Ok(self.setup_name("")),
+            ("POST", "/setup/name", _) => self.give_name(asked),
+            ("GET", "/setup/you", _) => Ok(setup_you("", "")),
+            ("POST", "/setup/you", _) => self.claim(asked),
+            ("GET", "/sign-in", Some(_)) => Ok(Answer::go_to("/")),
+            ("GET", "/sign-in", None) => Ok(self.sign_in_page("Sign in to this box.", "", "")),
+            ("POST", "/sign-in", _) => self.sign_in(asked),
+            ("GET", "/recover", _) => Ok(recover_page("", "")),
+            ("POST", "/recover", _) => Ok(self.recover(asked)),
+            ("GET", "/", Some(who)) => Ok(self.home(who)),
+            ("GET", "/me", Some(who)) => Ok(self.me(who, "")),
+            ("POST", "/me/password", Some(who)) => Ok(self.my_password(who, asked)),
+            ("POST", "/sign-out", Some(_)) => {
+                held(&self.sessions).end(asked.cookie(super::COOKIE).unwrap_or_default());
+                Ok(Answer::go_to("/sign-in"))
+            }
+            ("GET", "/setup/done", Some(_)) => Ok(self.ready()),
+            ("GET", "/users", Some(who)) => self.users(who, accounts, ""),
+            ("POST", "/users/add", Some(who)) => {
+                let add = role(asked.typed("role")).map(|role| Request::AddAccount {
+                    name: asked.typed("name").into(),
+                    role,
+                    password: secret(asked, "password"),
+                });
+                self.change_users(who, accounts, add, "")
+            }
+            ("POST", "/users/role", Some(who)) => {
+                let name = asked.typed("name").to_string();
+                let set = role(asked.typed("role")).map(|role| Request::SetRole {
+                    name: name.clone(),
+                    role,
+                });
+                self.change_users(who, accounts, set, &name)
+            }
+            ("POST", "/users/remove", Some(who)) => {
+                let name = asked.typed("name").to_string();
+                let remove = Request::RemoveAccount { name: name.clone() };
+                self.change_users(who, accounts, Ok(remove), &name)
+            }
+            ("POST", "/users/recovery-code", Some(_)) => self.new_code(),
+            _ => Ok(sorry(404, "There is no such page.")),
+        };
+        done.unwrap_or_else(|why| sorry(503, &why))
+    }
+
+    fn name_or_default(&self) -> String {
+        self.box_name().unwrap_or_else(|| "pipeos".into())
+    }
+
+    // ---- setup
+
+    fn setup_name(&self, why: &str) -> Answer {
+        let name = field(
+            "Name",
+            "name",
+            "text",
+            &self.box_name().unwrap_or_default(),
+            r#"autocapitalize="none" spellcheck="false" maxlength="63" autofocus"#,
+        );
+        let hint = "Small letters, numbers and dashes. A box named desk is at desk.local";
+        let inside = problem(why) + &group("", &name, hint);
+        let body = hero(
+            &icon("box", "big"),
+            "Name this box",
+            "People reach it by this name on your network.",
+        ) + &form("/setup/name", &inside, "Continue");
+        Answer::page(200, alone("Set up this box", Some((1, STEPS)), &body))
+    }
+
+    fn give_name(&self, asked: &Asked) -> Result<Answer, String> {
+        let name = asked.typed("name").trim().to_lowercase();
+        if let Err(why) = self.ask(&Request::SetName { name }) {
+            return Ok(self.setup_name(&why));
+        }
+        // the name's own certificate, so that the new address works at once
+        self.show_certificates()?;
+        Ok(Answer::go_to("/setup/you"))
+    }
+
+    fn claim(&self, asked: &Asked) -> Result<Answer, String> {
+        let name = asked.typed("name").trim();
+        let request = Request::FirstOwner {
+            name: name.into(),
+            password: secret(asked, "password"),
+        };
+        match self.ask(&request) {
+            Ok(Response::RecoveryCode { code }) => {
+                Ok(self.signed_in(name, code_page(&code, "/setup/done", Some((3, STEPS)))))
+            }
+            Ok(_) => Err(NOT_AN_ANSWER.into()),
+            Err(why) => Ok(setup_you(name, &why)),
+        }
+    }
+
+    fn ready(&self) -> Answer {
+        let name = self.name_or_default();
+        let (well, text) = match self.health() {
+            Ok(()) => (true, "Health check passed.".to_string()),
+            Err(why) => (false, why),
+        };
+        let rows = [
+            (
+                "yes",
+                "ok",
+                "It runs your office’s routine jobs",
+                "Each result waits until a person approves it",
+            ),
+            (
+                "no",
+                "",
+                "It never changes files on your server",
+                "Or publishes unapproved results, unless you trust that job",
+            ),
+            (
+                "world",
+                "",
+                "It asks two things: the time, and for a newer version",
+                "Nothing else leaves it until you turn something on",
+            ),
+        ];
+        let rows: String = rows
+            .iter()
+            .map(|(picture, class, name, second)| row(&icon(picture, class), name, second, ""))
+            .collect();
+        let body = hero(&picture(well), &format!("{name} is ready"), &text)
+            + &group("", &rows, &format!("Its address is {name}.local"))
+            + r#"<div class="go"><a class="btn main pill" href="/">Open the first screen</a></div>"#;
+        Answer::page(200, alone("Set up this box", Some((STEPS, STEPS)), &body))
+    }
+
+    // ---- signing in
+
+    fn sign_in_page(&self, text: &str, name: &str, why: &str) -> Answer {
+        let fields = field("Name", "name", "text", name, r#"autocomplete="username" autofocus"#)
+            + &field(
+                "Password",
+                "password",
+                "password",
+                "",
+                r#"autocomplete="current-password""#,
+            );
+        let body = hero(&icon("box", "big"), &self.name_or_default(), text)
+            + &form("/sign-in", &(problem(why) + &group("", &fields, "")), "Sign in")
+            + r#"<div class="go"><a class="btn flat" href="/recover">Use the recovery code</a></div>"#;
+        Answer::page(200, alone("Sign in", None, &body))
+    }
+
+    fn sign_in(&self, asked: &Asked) -> Result<Answer, String> {
+        let request = Request::SignIn {
+            name: asked.typed("name").into(),
+            password: secret(asked, "password"),
+        };
+        match self.ask(&request) {
+            Ok(Response::SignedIn { account }) => Ok(self.signed_in(&account.name, Answer::go_to("/"))),
+            Ok(_) => Err(NOT_AN_ANSWER.into()),
+            Err(why) => Ok(self.sign_in_page("Sign in to this box.", asked.typed("name"), &why)),
+        }
+    }
+
+    fn recover(&self, asked: &Asked) -> Answer {
+        let name = asked.typed("name");
+        let request = Request::Recover {
+            code: secret(asked, "code"),
+            name: name.into(),
+            password: secret(asked, "password"),
+        };
+        if let Err(why) = self.ask(&request) {
+            return recover_page(name, &why);
+        }
+        held(&self.sessions).end_all_of(name);
+        self.sign_in_page("Your password is changed. Sign in with the new one.", name, "")
+    }
+
+    // ---- the pages of someone signed in
+
+    fn health(&self) -> Result<(), String> {
+        match self.ask_within(&Request::Health {}, door::HEALTH_LIMIT + door::TIMEOUT)? {
+            Response::Health {
+                verdict: Verdict::Pass {},
+            } => Ok(()),
+            Response::Health {
+                verdict: Verdict::Fail { check, reason },
+            } => Err(format!("{check}: {reason}")),
+            _ => Err(NOT_AN_ANSWER.into()),
+        }
+    }
+
+    fn home(&self, who: &Account) -> Answer {
+        let well = self.health();
+        let mut needs = String::new();
+        let mut checks = match &well {
+            Ok(()) => row(&icon("yes", "ok"), "Health", "Every check passed", ""),
+            Err(why) => row(&icon("no", "bad"), "Health", why, ""),
+        };
+        if let Ok(Response::Clock { now, wrong, .. }) = self.ask(&Request::Clock {}) {
+            let time = moment(now);
+            match wrong {
+                None => checks += &row(&icon("yes", "ok"), "Clock", &time, ""),
+                Some(why) => needs += &row(&icon("clock", ""), "The clock is wrong", &format!("{time}: {why}"), ""),
+            }
+        }
+        checks += &row(&icon("yes", "ok"), "Version", &release::Version::built_as_text(), "");
+        if is_owner(who)
+            && let Ok((_, recovered)) = self.accounts()
+            && let Some(last) = recovered.last()
+        {
+            needs += &row(
+                &icon("key", ""),
+                "The recovery code was used",
+                &format!("Last on {}", moment(*last)),
+                r#"<a class="btn" href="/users">See users</a>"#,
+            );
+        }
+        let (title, text) = match &well {
+            Ok(()) if needs.is_empty() => ("This box is working", "Nothing needs you."),
+            Ok(()) => ("This box is working", ""),
+            Err(why) => ("This box needs you", why.as_str()),
+        };
+        let mut body = format!(
+            r#"<section class="hero">{}<h2>{title}</h2><p class="quiet">{}</p></section>"#,
+            picture(well.is_ok()),
+            esc(text)
+        );
+        if !needs.is_empty() {
+            body += &group("Needs you", &needs, "");
+        }
+        body += &group("Checks", &checks, "");
+        Answer::page(200, page(&self.name_or_default(), who, "/", "Home", &body))
+    }
+
+    fn me(&self, who: &Account, why: &str) -> Answer {
+        let fields = field(
+            "Password now",
+            "now",
+            "password",
+            "",
+            r#"autocomplete="current-password""#,
+        ) + &field("New password", "password", "password", "", NEW_PASSWORD);
+        let inside = problem(why) + &group("Change your password", &fields, PASSWORD_HINT);
+        let body = group("", &row(&icon("person", ""), &who.name, role_name(who.role), ""), "")
+            + &form("/me/password", &inside, "Change it")
+            + r#"<form method="post" action="/sign-out" class="go"><button class="btn">Sign out</button></form>"#;
+        Answer::page(200, page(&self.name_or_default(), who, "/me", "You", &body))
+    }
+
+    fn my_password(&self, who: &Account, asked: &Asked) -> Answer {
+        let check = Request::SignIn {
+            name: who.name.clone(),
+            password: secret(asked, "now"),
+        };
+        if self.ask(&check).is_err() {
+            return self.me(who, "that is not your password now");
+        }
+        let change = Request::SetPassword {
+            name: who.name.clone(),
+            password: secret(asked, "password"),
+        };
+        if let Err(why) = self.ask(&change) {
+            return self.me(who, &why);
+        }
+        // signed out everywhere else, and in again here
+        held(&self.sessions).end_all_of(&who.name);
+        self.signed_in(&who.name, Answer::go_to("/me"))
+    }
+
+    fn users(&self, who: &Account, accounts: &[Account], why: &str) -> Result<Answer, String> {
+        let (_, recovered) = self.accounts()?;
+        let (mut people, mut names) = (String::new(), String::new());
+        for account in accounts {
+            let name = esc(&account.name);
+            let remove = format!(
+                r#"<form method="post" action="/users/remove"><input type="hidden" name="name" value="{name}"><button class="btn" aria-label="Remove {name}">Remove</button></form>"#
+            );
+            people += &row(&icon("person", ""), &account.name, role_name(account.role), &remove);
+            names += &format!("<option>{name}</option>");
+        }
+        let roles = r#"<li><label class="entry"><span>Role</span><select name="role"><option value="viewer">Viewer: sees how the box is</option><option value="reviewer">Reviewer: also approves results</option><option value="owner">Owner: everything</option></select></label></li>"#;
+        let add = field("Name", "name", "text", "", r#"autocomplete="off" maxlength="200""#)
+            + &field("Password", "password", "password", "", NEW_PASSWORD)
+            + roles;
+        let change = format!(
+            r#"<li><label class="entry"><span>Who</span><select name="name">{names}</select></label></li>{roles}"#
+        );
+        let button =
+            r#"<form method="post" action="/users/recovery-code"><button class="btn">Make a new code</button></form>"#;
+        let mut code = row(&icon("key", ""), "Recovery code", "A new one ends the old one", button);
+        for at in recovered.iter().rev() {
+            code += &row(&icon("clock", ""), "The code was used", &moment(*at), "");
+        }
+        let body = problem(why)
+            + &group("People", &people, "Two Owners at most, and always one.")
+            + &small_form("/users/add", &group("Add someone", &add, PASSWORD_HINT), "Add")
+            + &small_form(
+                "/users/role",
+                &group("Change a role", &change, "It holds at once, and they are signed out."),
+                "Change",
+            )
+            + &group("If every Owner forgets their password", &code, "");
+        Ok(Answer::page(
+            200,
+            page(&self.name_or_default(), who, "/users", "Users", &body),
+        ))
+    }
+
+    /// Asks for a change to the accounts. `whose` is signed out by it.
+    fn change_users(
+        &self,
+        who: &Account,
+        accounts: &[Account],
+        change: Result<Request, String>,
+        whose: &str,
+    ) -> Result<Answer, String> {
+        match change.and_then(|request| self.ask(&request)) {
+            Ok(_) => {
+                held(&self.sessions).end_all_of(whose);
+                Ok(Answer::go_to("/users"))
+            }
+            Err(why) => self.users(who, accounts, &why),
+        }
+    }
+
+    fn new_code(&self) -> Result<Answer, String> {
+        match self.ask(&Request::NewRecoveryCode {})? {
+            Response::RecoveryCode { code } => Ok(code_page(&code, "/users", None)),
+            _ => Err(NOT_AN_ANSWER.into()),
+        }
+    }
+}
+
+fn setup_you(name: &str, why: &str) -> Answer {
+    let fields = field(
+        "Your name",
+        "name",
+        "text",
+        name,
+        r#"autocomplete="username" maxlength="200" autofocus"#,
+    ) + &field("Password", "password", "password", "", NEW_PASSWORD);
+    let body = hero(
+        &icon("person", "big"),
+        "Make your sign-in",
+        "You are this box’s Owner. Add a second Owner later, so it does not depend on one person.",
+    ) + &form(
+        "/setup/you",
+        &(problem(why) + &group("", &fields, PASSWORD_HINT)),
+        "Continue",
+    );
+    Answer::page(200, alone("Set up this box", Some((2, STEPS)), &body))
+}
+
+/// The code, this once. The box has to be ticked before the page goes on.
+fn code_page(code: &Secret, then: &str, step: Option<(usize, usize)>) -> Answer {
+    let words: Vec<&str> = code.text().split(' ').collect();
+    let lines: Vec<String> = words.chunks(2).map(|two| esc(&two.join(" "))).collect();
+    let body = hero(
+        &icon("key", "big"),
+        "Keep this code",
+        "The only way in if every Owner forgets their password. Nobody else has it, including us.",
+    ) + &format!(
+        r#"<p class="list code">{}</p><form action="{then}" class="form"><ul class="list"><li><label class="row"><input type="checkbox" required><span class="text"><b>I have written it on paper</b><small>It is not shown again. Keep it away from the box.</small></span></label></li></ul><div class="go"><button class="btn main pill">Continue</button></div></form>"#,
+        lines.join("<br>")
+    );
+    Answer::page(200, alone("Keep this code", step, &body))
+}
+
+fn recover_page(name: &str, why: &str) -> Answer {
+    let fields = field(
+        "Recovery code",
+        "code",
+        "text",
+        "",
+        r#"autocomplete="off" autocapitalize="none" spellcheck="false" autofocus"#,
+    ) + &field("Your name", "name", "text", name, r#"autocomplete="username""#)
+        + &field("New password", "password", "password", "", NEW_PASSWORD);
+    let body = hero(
+        &icon("key", "big"),
+        "Use the recovery code",
+        "It gives an Owner a new password. Every Owner sees that it was used.",
+    ) + &form(
+        "/recover",
+        &(problem(why) + &group("", &fields, PASSWORD_HINT)),
+        "Change my password",
+    );
+    Answer::page(200, alone("Use the recovery code", None, &body))
+}
+
+fn secret(asked: &Asked, field: &str) -> Secret {
+    Secret::new(asked.typed(field).into())
+}
+
+fn role(typed: &str) -> Result<Role, String> {
+    match typed {
+        "owner" => Ok(Role::Owner),
+        "reviewer" => Ok(Role::Reviewer),
+        "viewer" => Ok(Role::Viewer),
+        _ => Err("choose what they may do".into()),
+    }
+}
+
+fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::Owner => "Owner",
+        Role::Reviewer => "Reviewer",
+        Role::Viewer => "Viewer",
+    }
+}
+
+/// A moment, as a page says it.
+fn moment(seconds: u64) -> String {
+    let (hour, minute) = (seconds / 3600 % 24, seconds / 60 % 60);
+    format!("{} {hour:02}:{minute:02} UTC", release::list::Day::from_clock(seconds))
+}

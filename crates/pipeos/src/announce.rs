@@ -1,5 +1,5 @@
-//! Answers for this box's name on the local network: `front-office.local`
-//! (#528). This is multicast DNS (RFC 6762), which phones and laptops ask by
+//! Answers for this box's names on the local network: `front-office.local`,
+//! and `pipeos.local` (#528). This is multicast DNS (RFC 6762), which phones and laptops ask by
 //! themselves, and only the part of it that turns one name into one address.
 //!
 //! It says the name and the address and nothing else: no list of services,
@@ -19,9 +19,10 @@ use door::{Request, Response};
 const GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
 const PORT: u16 = 5353;
 
-/// The name of a box that has not been given one, so that its setup page
-/// can be reached.
-const UNNAMED: &str = "pipeos";
+/// The name every box is found by, beside its own: a box that has none yet,
+/// so that its setup page can be reached, and one that has, so that the page
+/// is still there after the name is given.
+const SHARED: &str = "pipeos";
 
 /// How often the name and the addresses are looked at again.
 const LOOK_AGAIN: Duration = Duration::from_secs(3);
@@ -59,26 +60,26 @@ pub fn serve(door: &Path) -> io::Result<()> {
     socket.set_multicast_ttl_v4(255)?;
     socket.set_ttl(255)?;
     socket.set_multicast_loop_v4(false)?;
-    let mut name = String::new();
+    let mut names = BTreeSet::new();
     let mut addresses = BTreeSet::new();
     let mut looked: Option<Instant> = None;
     let mut packet = [0; 9000];
     loop {
         if looked.is_none_or(|at| at.elapsed() >= LOOK_AGAIN) {
-            let now = read_name(door).unwrap_or_else(|| name.clone());
+            let now = read_names(door).unwrap_or_else(|| names.clone());
             let here = read_addresses();
-            if now != name || here != addresses {
+            if now != names || here != addresses {
                 for address in here.difference(&addresses) {
                     // refused when the card is already in the group
                     let _ = socket.join_multicast_v4(&GROUP, &address.ip);
                 }
-                if !name.is_empty() && now != name {
-                    tell_all(&socket, &name, &addresses, 0);
+                for gone in names.difference(&now) {
+                    tell_all(&socket, gone, &addresses, 0);
                 }
-                if !now.is_empty() {
-                    tell_all(&socket, &now, &here, REMEMBER);
+                for name in &now {
+                    tell_all(&socket, name, &here, REMEMBER);
                 }
-                (name, addresses) = (now, here);
+                (names, addresses) = (now, here);
             }
             looked = Some(Instant::now());
         }
@@ -95,16 +96,19 @@ pub fn serve(door: &Path) -> io::Result<()> {
         let Some(address) = addresses.iter().find(|address| address.same_network(*from.ip())) else {
             continue;
         };
-        let Some(asked) = asked_for(&packet[..length], &name) else {
+        let asked = names
+            .iter()
+            .find_map(|name| Some((name, asked_for(&packet[..length], name)?)));
+        let Some((name, asked)) = asked else {
             continue;
         };
         // someone not using the mDNS port is an ordinary DNS client, and
         // gets an ordinary DNS answer
         let plain = from.port() != PORT;
         let answer = if plain {
-            answer(&name, address.ip, asked.kind, 10, Some(asked.id))
+            answer(name, address.ip, asked.kind, 10, Some(asked.id))
         } else {
-            answer(&name, address.ip, asked.kind, REMEMBER, None)
+            answer(name, address.ip, asked.kind, REMEMBER, None)
         };
         if plain || asked.alone {
             let _ = socket.send_to(&answer, from);
@@ -122,10 +126,10 @@ fn tell_all(socket: &UdpSocket, name: &str, addresses: &BTreeSet<Address>, remem
     }
 }
 
-/// The box's saved name; `None` if `pipeosd` did not say.
-fn read_name(door: &Path) -> Option<String> {
+/// The names to answer for; `None` if `pipeosd` did not say.
+fn read_names(door: &Path) -> Option<BTreeSet<String>> {
     match door::ask(door, &Request::Name {}) {
-        Ok(Response::Name { name }) => Some(name.unwrap_or_else(|| UNNAMED.into())),
+        Ok(Response::Name { name }) => Some(name.into_iter().chain([SHARED.into()]).collect()),
         _ => None,
     }
 }

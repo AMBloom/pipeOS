@@ -85,6 +85,18 @@ pub struct Account {
     pub role: Role,
 }
 
+/// A certificate for one name, and its key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Certificate {
+    /// The name a browser asks for, such as `pipeos.local`.
+    pub name: String,
+    /// The certificate and the authority that signed it, PEM text.
+    pub certificate: String,
+    /// The certificate's key, PEM text.
+    pub key: Secret,
+}
+
 /// Everything `pipeos` may ask `pipeosd` to do. Adding a line here is how a
 /// new privileged action comes to exist, and each one gets a test.
 ///
@@ -166,6 +178,9 @@ pub enum Request {
         /// Seconds since 1970-01-01, UTC.
         seconds: u64,
     },
+    /// What the dashboard shows a browser to prove that it is this box. Made
+    /// the first time it is asked for.
+    Certificates {},
     /// Who may sign in to this box. Nobody: it has not been claimed.
     Accounts {},
     /// Claim a box that nobody has: make its first account, an Owner's.
@@ -342,6 +357,12 @@ pub enum Response {
         waiting: Option<String>,
         /// What became of each version that was tried, oldest first.
         tried: Vec<Tried>,
+    },
+    /// The answer to [`Request::Certificates`]: one for `pipeos.local`, and
+    /// one for the box's own name if it has been given one.
+    Certificates {
+        /// Them, `pipeos.local` first.
+        certificates: Vec<Certificate>,
     },
     /// The answer to [`Request::Accounts`], and to each request that changes
     /// them: how they are now.

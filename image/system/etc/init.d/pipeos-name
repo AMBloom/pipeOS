@@ -1,7 +1,7 @@
 #!/sbin/openrc-run
 # Answers for this box's name on the local network, so that a phone or a
-# laptop finds it at NAME.local (#528; crates/pipeos/src/announce.rs). A box
-# with no name yet answers to pipeos.local.
+# laptop finds it at NAME.local (#528; crates/pipeos/src/announce.rs), and
+# for pipeos.local.
 
 description="Answers for this box's name on the local network"
 

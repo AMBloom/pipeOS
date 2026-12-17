@@ -15,7 +15,7 @@ use door::{Request, Response};
 /// How many words a command takes after its name.
 pub fn takes(command: &str) -> usize {
     match command {
-        "set-job" => 2,
+        "set-job" | "dashboard" => 2,
         "name" | "update" | "run-job" | "set-clock" | "updates" | "look" | "make-stick" => 1,
         _ => 0,
     }
@@ -40,6 +40,20 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
             the_box::clock(socket, &Request::SetClock { seconds })
         }
         "announce" => the_box::announce(socket),
+        "pages" => {
+            crate::web::print_table();
+            Ok(ExitCode::SUCCESS)
+        }
+        "dashboard" => {
+            let address = |given: Option<String>, usual: &str| {
+                let given = given.unwrap_or_else(|| usual.into());
+                given
+                    .parse()
+                    .map_err(|_| format!("'{given}' is not an address and a port"))
+            };
+            let (secure, plain) = (address(first, "0.0.0.0:443")?, address(given.next(), "0.0.0.0:80")?);
+            the_box::dashboard(socket, secure, plain)
+        }
         "write-out" => the_box::write_out(socket),
         "update" => versions::update(socket, &needs("the image's file")?),
         "go-back" if yes => versions::go_back(socket),
