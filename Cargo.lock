@@ -44,6 +44,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "cluster"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cmake"
 version = "0.1.58"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -64,6 +72,7 @@ dependencies = [
 name = "door"
 version = "0.0.0"
 dependencies = [
+ "cluster",
  "serde",
  "serde_json",
 ]
@@ -135,16 +144,20 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 name = "pipeos"
 version = "0.0.0"
 dependencies = [
+ "cluster",
  "crypto",
  "door",
  "libc",
  "release",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "pipeosd"
 version = "0.0.0"
 dependencies = [
+ "cluster",
  "crypto",
  "door",
  "libc",

@@ -1,9 +1,12 @@
 #!/sbin/openrc-run
-# Serves the pages a browser opens (crates/pipeos/src/web, #361). It runs as
-# pipeos, and its one special right is to open ports below 1024: 443, and 80,
-# which only says where the pages are.
+# Serves the pages a browser opens (crates/pipeos/src/web, #361), answers for
+# the box's names on the local network (#528), and keeps the box in its
+# cluster (crates/pipeos/src/boxes, #400). One program: where the pages are
+# not served, pipeos.local must not lead. It runs as pipeos, and its one
+# special right is to open ports below 1024: 443, and 80, which only says
+# where the pages are. 5353 is for names, 7473 for other boxes.
 
-description="Serves the pages a browser opens"
+description="Serves the pages a browser opens, and speaks to other boxes"
 
 command=/usr/bin/pipeos
 command_args="dashboard"
@@ -23,9 +26,11 @@ depend() {
 
 start_pre() {
 	checkpath -f -m 0640 -o pipeos:pipeos /run/pipeos/dashboard.log
-	nft add element inet pipeos tcp_open '{ 80, 443 }'
+	nft add element inet pipeos tcp_open '{ 80, 443, 7473 }'
+	nft add element inet pipeos udp_open '{ 5353, 7473 }'
 }
 
 stop_post() {
-	nft delete element inet pipeos tcp_open '{ 80, 443 }'
+	nft delete element inet pipeos tcp_open '{ 80, 443, 7473 }'
+	nft delete element inet pipeos udp_open '{ 5353, 7473 }'
 }

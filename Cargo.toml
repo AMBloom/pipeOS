@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/crypto", "crates/door", "crates/pipeos", "crates/pipeosd", "crates/release"]
+members = ["crates/cluster", "crates/crypto", "crates/door", "crates/pipeos", "crates/pipeosd", "crates/release"]
 # never built: see its Cargo.toml
 exclude = ["crates/no-ring"]
 
@@ -16,6 +16,7 @@ publish = false
 # allowed, and its source is in vendor/. scripts/check-libraries fails on one
 # that is not listed.
 [workspace.dependencies]
+cluster = { path = "crates/cluster" }
 crypto = { path = "crates/crypto" }
 door = { path = "crates/door" }
 release = { path = "crates/release" }

@@ -1,0 +1,166 @@
+#!/bin/sh
+# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ scripts/door-stand-ins image/tools.lock scripts/c-compiler scripts/fetch-packages
+#
+# Four boxes on one network (#359, #400, #428): the two programs as built for
+# a box, four times, each in a network of its own with a cable to one switch.
+# No virtual machine is started. Needs curl, ip, nsenter and unshare, and
+# user namespaces or root.
+set -eu
+cd "$(dirname "$0")/.."
+if [ "${1:-}" != inside ]; then
+    # built outside, where the user's own files are
+    . scripts/door-stand-ins
+    export bin t
+    # processes of its own too, so that nothing it starts outlives it
+    [ "$(id -u)" = 0 ] && root='' || root=-r
+    # shellcheck disable=SC2086  # nothing, or one option
+    unshare $root --net --pid --fork --kill-child --mount-proc sh "$0" inside; exit
+fi
+
+n=0; fail=0
+row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
+programs=''
+# shellcheck disable=SC2329  # run by the trap
+finish() {
+    for p in $programs; do kill -KILL "$p" 2>/dev/null || true; done
+    [ "$fail" = 0 ] || tail -n 12 "$t"/box?/daemon.log "$t"/box?/web.log
+}
+trap finish EXIT
+ip link add switch type bridge; ip link set switch up; ip addr add 10.9.0.1/24 dev switch
+
+# box N: its own network, 10.9.0.1N, and its own data
+in_box() { number=$1; shift; eval "holder=\$holder$number"; nsenter -t "$holder" -n "$@"; }
+plug() { ip link set "cable$1" up; }
+unplug() { ip link set "cable$1" down; }
+make_box() {
+    unshare -n sleep 3600 & eval "holder$1=$!"; programs="$programs $!"
+    until [ "$(readlink "/proc/$!/ns/net")" != "$(readlink /proc/$$/ns/net)" ]; do sleep 0.05; done
+    ip link add "cable$1" type veth peer name port netns "$!"
+    ip link set "cable$1" master switch
+    in_box "$1" ip link set lo up; in_box "$1" ip link set port up
+    in_box "$1" ip addr add "10.9.0.1$1/24" dev port
+    mkdir -p "$t/box$1/data"
+    echo "/dev/sda4 $t/box$1/data ext4 rw 0 0" > "$t/box$1/mounts"
+}
+switch_on() {
+    b=$t/box$1
+    rm -f "$b/door.sock"
+    PATH="$t/bin:$PATH" "$bin/pipeosd" --allow-uid "$(id -u)" --socket "$b/door.sock" --sys-root "$t/sys" \
+        --data-volume "$b/data" --mounts "$b/mounts" 2>>"$b/daemon.log" &
+    eval "daemon$1=$!"; programs="$programs $!"
+    until [ -S "$b/door.sock" ]; do sleep 0.05; done
+    eval "holder=\$holder$1"
+    nsenter -t "$holder" -n "$bin/pipeos" --socket "$b/door.sock" dashboard 2>>"$b/web.log" &
+    eval "web$1=$!"; programs="$programs $!"
+    plug "$1"
+}
+# as when the power goes: the cable is dead first, so nobody is told
+switch_off() { unplug "$1"; eval "kill -KILL \$web$1 \$daemon$1"; eval "wait \$web$1 \$daemon$1" 2>/dev/null || true; }
+
+# get N PATH [options]: the page from box N, as the person whose cookies are in $t/jar
+get() {
+    number=$1 path=$2; shift 2
+    curl -sk --max-time 10 -b "$t/jar$number" -c "$t/jar$number" -o "$t/page" -w '%{http_code}' -H "Origin: https://10.9.0.1$number" "$@" "https://10.9.0.1$number$path" || true
+}
+# within SECONDS COMMAND: until it is so
+within() {
+    last=$(($(date +%s) + $1)); shift
+    until "$@"; do [ "$(date +%s)" -lt "$last" ] || return 1; sleep 0.3; done
+}
+# who answers for pipeos.local, as somebody on the switch hears it
+holders() {
+    python3 -I - "$@" <<'PY'
+import socket, struct, sys, time
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton("10.9.0.1"))
+s.sendto(struct.pack("!6H", 7, 0, 1, 0, 0, 0) + b"\6pipeos\5local\0" + struct.pack("!HH", 1, 1), ("224.0.0.251", 5353))
+found, end = set(), time.monotonic() + 0.7
+while (left := end - time.monotonic()) > 0:
+    s.settimeout(left)
+    try: found.add(s.recvfrom(9000)[1][0])
+    except TimeoutError: break
+print(*sorted(found))
+PY
+}
+held_by() { [ "$(holders)" = "$1" ]; }
+page_has() { number=$1 path=$2 what=$3 many=$4; get "$number" "$path" >/dev/null; [ "$(grep -o "$what" "$t/page" | wc -l)" = "$many" ]; }
+list() { python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["content"]["members"], sort_keys=True))' "$t/box$1/data/state/cluster" 2>/dev/null; }
+same_lists() { for number in "$@"; do [ "$(list "$number")" = "$(list "$1")" ] || return 1; done; }
+
+for number in 1 2 3 4; do make_box "$number"; switch_on "$number"; done
+
+within 20 held_by 10.9.0.11 && r=ok || { r=no; holders; }
+row "four new boxes are switched on at once, and one of them answers to pipeos.local" "$r"
+
+get 1 /setup/name -X POST -d name=desk >/dev/null
+get 1 /setup/you -X POST -d 'name=Sam&password=four+ordinary+words' >/dev/null
+within 20 page_has 1 / 'type="checkbox"' 3 && r=ok || { r=no; cat "$t/box1/web.log"; }
+[ "$r" = ok ] && cp "$t/page" "$t/waiting"
+shown=$(grep -o 'check [0-9]* [0-9]*' "$t/page" | sed 's/check //' | sort)
+there=$(for number in 2 3 4; do sed -n 's/.*its page shows \([0-9 ]*\)$/\1/p' "$t/box$number/daemon.log"; done | sort)
+[ "$shown" = "$there" ] && [ "$(echo "$shown" | sort -u | wc -l)" = 3 ] || { r=no; echo "page: $shown, boxes: $there"; }
+get 2 /setup >/dev/null; grep -q 'Another box can take this one in' "$t/page" || r=no
+row "new boxes appear on the first box's page, and each shows the same six digits there and on itself" "$r"
+
+grep -o 'name="[0-9a-f]\{32\}"' "$t/page" | head -1 >/dev/null
+ids=$(grep -o 'name="[0-9a-f]\{32\}"' "$t/waiting" | sed 's/name="\(.*\)"/\1=on/' | tr '\n' '&')
+for number in 1 2 3 4; do
+    eval "holder=\$holder$number"
+    nsenter -t "$holder" -n python3 -I -c '
+import socket, sys
+wire = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
+with open(sys.argv[1], "ab", 0) as out:
+    while True: out.write(wire.recv(65535))' "$t/wire$number" & programs="$programs $!"
+done
+sleep 0.5
+before=$(date +%s)
+code=$(get 1 /cluster/accept -X POST -d "${ids%&}")
+[ "$code" = 303 ] && within 15 same_lists 1 2 3 4 && within 15 page_has 1 /cluster 'Working\|Here' 4 && r=ok \
+    || { r=no; echo "$code"; sed -n 's/.*role="alert">\([^<]*\).*/\1/p' "$t/page"; tail -3 "$t"/box?/web.log "$t"/box?/daemon.log; }
+row "one click accepts all three, and every box has the same list ($(($(date +%s) - before)) seconds)" "$r"
+
+# they joined in the order of their ids, which differs each time
+joined_as() { for number in 2 3 4; do if grep -q "\"box-$1\"" "$t/box$number/data/state/name"; then echo "$number"; fi; done; }
+second=$(joined_as 2) fourth=$(joined_as 4)
+
+grep -aq 'pipeos 1 who' "$t/wire1" && ! cat "$t"/wire? | grep -aqE 'four ordinary|PRIVATE KEY|ed25519' && r=ok || r=no
+row "nothing readable crosses between the boxes while they join: no password, no key, no list" "$r"
+
+[ "$(get 2 /setup)" = 200 ] && grep -q 'nobody has an account on it' "$t/page"; a=$?
+get 2 /setup/you -X POST -d 'name=Eve&password=four+ordinary+words' >/dev/null
+[ "$a" = 0 ] && [ ! -e "$t/box2/data/state/accounts" ] && r=ok || r=no
+row "a box that joined cannot be claimed by a stranger, who would own the whole cluster" "$r"
+
+within 20 held_by 10.9.0.11 && r=ok || r=no
+switch_off 1; before=$(date +%s)
+within 60 held_by "10.9.0.1$second" || { r=no; holders; }
+took=$(($(date +%s) - before))
+row "the holder is switched off, and the next box answers to pipeos.local ($took seconds)" "$r"
+switch_on 1; sleep 20
+held_by "10.9.0.1$second" && r=ok || { r=no; holders; }
+row "the first box comes back and waits its turn: the name stays where it is" "$r"
+unplug "$second"
+within 60 held_by 10.9.0.11 && r=ok || r=no
+plug "$second"
+within 30 held_by "10.9.0.1$second" || { r=no; holders; }
+row "the holder's cable is pulled and the name moves; put back, one box has it again" "$r"
+
+get 1 /sign-in -X POST -d 'name=Sam&password=four+ordinary+words' >/dev/null
+switch_off "$fourth"
+within 40 page_has 1 / 'is not answering' 1 && get 1 /cluster >/dev/null && grep -q 'Not answering' "$t/page" && r=ok || r=no
+row "a box that stops answering is shown so, and stays in the list" "$r"
+
+# taken out while it was off: it hears of it when it is back
+rest=$(echo 1 2 3 4 | sed "s/ $fourth//")
+id=$(python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1]))["content"]["members"]; print(next(i for i in m if m[i]["place"]==4))' "$t/box1/data/state/cluster")
+get 1 /cluster/remove -X POST -d "id=$id" >/dev/null
+authority() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["content"]["pipeos.local"]["authority"])' "$t/box$1/data/state/certificates"; }
+same_authority() { for number in $rest; do [ "$(authority "$number")" = "$(authority 1)" ] || return 1; done; }
+within 20 same_lists $rest && within 20 same_authority && [ "$(authority 1)" != "$(authority "$fourth")" ] && r=ok || r=no
+switch_on "$fourth"
+alone() { [ "$(list "$fourth" | grep -o '"place"' | wc -l)" = 1 ]; }
+within 30 alone && within 20 page_has 1 /cluster 'type="checkbox"' 1 || { r=no; list "$fourth"; }
+row "a box is taken out: the rest have a new authority, and it is by itself again when it is back" "$r"
+
+echo "$((n))/$n rows run"
+exit "$fail"

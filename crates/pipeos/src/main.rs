@@ -4,6 +4,7 @@
 //! through the door. What each command does is in `commands`.
 
 mod announce;
+mod asks;
 mod install;
 mod look;
 
@@ -52,12 +53,12 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               can be right
   set-clock SECONDS
               set the clock: SECONDS since 1970, as `date +%s` prints
-  announce    answer for this box's name on the local network, until it
-              is stopped; the box runs this by itself
   dashboard [SECURE PLAIN]
               serve the pages a browser opens, until it is stopped: at the
               address SECURE (0.0.0.0:443), and at PLAIN (0.0.0.0:80) only
-              where to find them; the box runs this by itself
+              where to find them. It also answers for the box's names on
+              the local network, and keeps this box in its cluster. The
+              box runs this by itself
   pages       every path of the dashboard, and who may ask for it
   write-out   write what is kept in memory (logs, usage, the history of
               jobs) to the stick now, and not within the hour
@@ -84,6 +85,7 @@ macro_rules! eprintln {
 }
 
 // after the two above, which they use
+mod boxes;
 mod commands;
 mod web;
 

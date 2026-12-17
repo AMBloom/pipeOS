@@ -61,6 +61,11 @@ jobs:
       # firmware it starts a stick with is a locked package, not Ubuntu's.
       - if: matrix.share == 'start'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86
+      # scripts/check-cluster gives each of four boxes a network of its own,
+      # which needs no root but a user namespace; Ubuntu keeps those from
+      # programs it does not know
+      - if: matrix.share == 'rest'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The virtual machines are emulated here, without KVM. This builder is
       # itself a virtual machine, and with KVM inside it the machine's
       # firmware twice stopped before it reached GRUB (#465, #468). Emulated

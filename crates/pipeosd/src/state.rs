@@ -60,9 +60,17 @@ pub const CERTIFICATES: Part = Part {
     upgrade: |_, content| content,
 };
 
+/// This box's two keys, and the member list (`membership.rs`).
+pub const CLUSTER: Part = Part {
+    name: "cluster",
+    writes: 1,
+    reads: 1..=1,
+    upgrade: |_, content| content,
+};
+
 /// Every part there is. Anything else in the state directory is not saved
 /// state.
-pub const PARTS: &[&Part] = &[&NAME, &ACCOUNTS, &CERTIFICATES];
+pub const PARTS: &[&Part] = &[&NAME, &ACCOUNTS, &CERTIFICATES, &CLUSTER];
 
 /// A part as it lies in its file.
 #[derive(Serialize, Deserialize)]
@@ -406,6 +414,17 @@ impl State {
             Err(e) => Err(e.into()),
         }
     }
+}
+
+/// Whether a name can be a box's, and why not if it cannot.
+pub fn check_name(name: &str) -> Result<(), String> {
+    if !is_a_box_name(name) {
+        return Err("a name is 1 to 63 of a to z, 0 to 9 and -, and does not begin or end with -".into());
+    }
+    if name == "pipeos" {
+        return Err("every box answers to pipeos.local already, so this one needs a name of its own".into());
+    }
+    Ok(())
 }
 
 /// Whether `name` can be a box's name: 1 to 63 of a to z, 0 to 9 and `-`,

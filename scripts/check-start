@@ -213,6 +213,9 @@ if sys.argv[1] == "listen":
         if where[2] == 4 or data[9] == 2: # sent by us, or joining a group
             continue
         head = (data[0] & 15) * 4
+        if data[9] == 17 and data[head + 8:] == b"pipeos 1 who":
+            heard.add("who")
+            continue
         if data[9] != 17 or struct.unpack("!H", data[head:head + 2])[0] != 5353:
             heard.add("something else")
             continue
@@ -282,9 +285,9 @@ grep -q '^page: 200 https://192.168.77.1/setup True$' "$t/net" && grep -q '^the 
 row "another machine on the network opens the setup page of a new box, served without root" "$r"
 # 1 is an address, and 47 says that the name has an address and nothing else
 grep -q '^heard: front-office.local 1 c0a84d01$' "$t/net" \
-    && ! grep '^heard: ' "$t/net" | grep -Evq '^heard: (pipeos|front-office)\.local (1 (c0a84d01|cb007101)|47 [0-9a-f]*000140)$' && r=ok || r=no
+    && ! grep '^heard: ' "$t/net" | grep -Evq '^heard: (pipeos|front-office)\.local (1 (c0a84d01|cb007101)|47 [0-9a-f]*000140)$|^heard: who$' && r=ok || r=no
 [ "$r" = ok ] || grep '^heard: ' "$t/net" || show "$t/net"
-row "what it says to the network is its name and its address, and nothing else" "$r"
+row "what it says to the network is its name, its address and the question who is there, and nothing else" "$r"
 
 # the clock (#525), in one start: the machine's own says 2020. First with no
 # network: it is reported, set by hand, and set too early. Then the cable is

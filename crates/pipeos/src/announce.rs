@@ -10,19 +10,11 @@ use std::collections::BTreeSet;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::os::fd::AsRawFd;
-use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use door::{Request, Response};
-
-const GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
+pub const GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
 const PORT: u16 = 5353;
-
-/// The name every box is found by, beside its own: a box that has none yet,
-/// so that its setup page can be reached, and one that has, so that the page
-/// is still there after the name is given.
-const SHARED: &str = "pipeos";
 
 /// How often the name and the addresses are looked at again.
 const LOOK_AGAIN: Duration = Duration::from_secs(3);
@@ -40,20 +32,21 @@ const TOP_BIT: u16 = 0x8000;
 
 /// One of this box's addresses, and how many of its bits are the network's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Address {
-    ip: Ipv4Addr,
+pub struct Address {
+    pub ip: Ipv4Addr,
     bits: u32,
 }
 
 impl Address {
-    fn same_network(self, other: Ipv4Addr) -> bool {
+    pub fn same_network(self, other: Ipv4Addr) -> bool {
         let mask = u32::MAX.checked_shl(32 - self.bits).unwrap_or(0);
         self.ip.to_bits() & mask == other.to_bits() & mask
     }
 }
 
-/// Answers until it is stopped.
-pub fn serve(door: &Path) -> io::Result<()> {
+/// Answers until it is stopped, for the names that `wanted` gives each time
+/// it is asked.
+pub fn serve(wanted: impl Fn() -> BTreeSet<String>) -> io::Result<()> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PORT))?;
     socket.set_read_timeout(Some(LOOK_AGAIN))?;
     // the standard asks for 255: no router has passed it on
@@ -66,7 +59,7 @@ pub fn serve(door: &Path) -> io::Result<()> {
     let mut packet = [0; 9000];
     loop {
         if looked.is_none_or(|at| at.elapsed() >= LOOK_AGAIN) {
-            let now = read_names(door).unwrap_or_else(|| names.clone());
+            let now = wanted();
             let here = read_addresses();
             if now != names || here != addresses {
                 for address in here.difference(&addresses) {
@@ -113,7 +106,7 @@ pub fn serve(door: &Path) -> io::Result<()> {
         if plain || asked.alone {
             let _ = socket.send_to(&answer, from);
         } else {
-            let _ = send_to_group(&socket, &answer, address.ip);
+            let _ = send_to_group(&socket, &answer, address.ip, PORT);
         }
     }
 }
@@ -122,19 +115,17 @@ pub fn serve(door: &Path) -> io::Result<()> {
 /// `remember` 0, that it no longer is.
 fn tell_all(socket: &UdpSocket, name: &str, addresses: &BTreeSet<Address>, remember: u32) {
     for address in addresses {
-        let _ = send_to_group(socket, &answer(name, address.ip, TYPE_A, remember, None), address.ip);
+        let _ = send_to_group(
+            socket,
+            &answer(name, address.ip, TYPE_A, remember, None),
+            address.ip,
+            PORT,
+        );
     }
 }
 
-/// The names to answer for; `None` if `pipeosd` did not say.
-fn read_names(door: &Path) -> Option<BTreeSet<String>> {
-    match door::ask(door, &Request::Name {}) {
-        Ok(Response::Name { name }) => Some(name.into_iter().chain([SHARED.into()]).collect()),
-        _ => None,
-    }
-}
-
-fn read_addresses() -> BTreeSet<Address> {
+/// This box's addresses, without its own loopback.
+pub fn read_addresses() -> BTreeSet<Address> {
     let output = Command::new("ip").args(["-4", "addr", "show", "up"]).output();
     output.map_or_else(
         |_| BTreeSet::new(),
@@ -158,7 +149,7 @@ fn addresses_in(text: &str) -> BTreeSet<Address> {
 /// Sends to everyone on the network that `from`, one of our addresses, is
 /// on. The standard library cannot choose the network card.
 #[allow(unsafe_code)]
-fn send_to_group(socket: &UdpSocket, message: &[u8], from: Ipv4Addr) -> io::Result<()> {
+pub fn send_to_group(socket: &UdpSocket, message: &[u8], from: Ipv4Addr, port: u16) -> io::Result<()> {
     let card = libc::in_addr {
         s_addr: from.to_bits().to_be(),
     };
@@ -177,7 +168,7 @@ fn send_to_group(socket: &UdpSocket, message: &[u8], from: Ipv4Addr) -> io::Resu
     if rc != 0 {
         return Err(io::Error::last_os_error());
     }
-    socket.send_to(message, SocketAddrV4::new(GROUP, PORT)).map(|_| ())
+    socket.send_to(message, SocketAddrV4::new(GROUP, port)).map(|_| ())
 }
 
 /// A question about our name.

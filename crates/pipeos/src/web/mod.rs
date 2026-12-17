@@ -5,6 +5,7 @@
 //! shows and does, it asks of `pipeosd`. It keeps no password, and nothing
 //! of what it holds outlives it.
 
+mod boxes;
 mod guard;
 mod html;
 mod http;
@@ -14,7 +15,7 @@ mod routes;
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -22,7 +23,9 @@ use std::time::{Duration, Instant};
 use crypto::tls::{Browsers, Timed};
 use door::{Account, Request, Response, Verdict};
 
-use guard::{Limit, Sessions};
+use crate::asks::{Asks, NOT_AN_ANSWER};
+use crate::boxes::{Boxes, Limit};
+use guard::Sessions;
 use http::{Answer, Asked};
 use routes::Who;
 
@@ -63,8 +66,6 @@ const COOKIE: &str = "__Host-pipeos";
 /// The address every box is found at until it has a name, and after.
 const SHARED: &str = "pipeos.local";
 
-const NOT_AN_ANSWER: &str = "pipeosd answered something else";
-
 /// What `pipeosd` says about the accounts.
 struct Accounts {
     people: Vec<Account>,
@@ -77,7 +78,8 @@ struct Accounts {
 /// What every page is answered from.
 #[derive(Debug)]
 struct Web {
-    door: PathBuf,
+    door: Asks,
+    boxes: Arc<Boxes>,
     browsers: Browsers,
     sessions: Mutex<Sessions>,
     asks: Mutex<Limit>,
@@ -92,11 +94,14 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Serves until it is stopped: pages at `secure`, and at `plain` only where
-/// to find them.
+/// Serves until it is stopped, with this box's part in its cluster: pages at
+/// `secure`, and at `plain` only where to find them.
 pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<()> {
+    let (secure, plain) = (TcpListener::bind(secure)?, TcpListener::bind(plain)?);
+    let door = Asks::at(door);
     let web = Arc::new(Web {
-        door: door.into(),
+        boxes: Boxes::start(door.clone())?,
+        door,
         browsers: Browsers::new().map_err(io::Error::other)?,
         sessions: Mutex::default(),
         asks: Mutex::new(Limit::new(ASKS)),
@@ -105,7 +110,6 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
         looking: Mutex::default(),
         health: Mutex::default(),
     });
-    let (secure, plain) = (TcpListener::bind(secure)?, TcpListener::bind(plain)?);
     let mut said = String::new();
     while let Err(why) = web.show_certificates() {
         if why != said {
@@ -116,10 +120,16 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
     }
     let keeps = web.clone();
     thread::spawn(move || {
+        let (mut shown, mut at) = (keeps.boxes.names_and_authority(), Instant::now());
         loop {
-            thread::sleep(CERTIFICATES_AGAIN);
-            if let Err(why) = keeps.show_certificates() {
-                eprintln!("pipeos: the dashboard keeps its old certificates: {why}");
+            thread::sleep(Duration::from_secs(1));
+            let now = keeps.boxes.names_and_authority();
+            if now == shown && at.elapsed() < CERTIFICATES_AGAIN {
+                continue;
+            }
+            match keeps.show_certificates() {
+                Ok(()) => (shown, at) = (now, Instant::now()),
+                Err(why) => eprintln!("pipeos: the dashboard keeps its old certificates: {why}"),
             }
         }
     });
@@ -190,17 +200,8 @@ impl Web {
         Ok(())
     }
 
-    /// Asks `pipeosd`. A refusal is an error, with its reason.
     fn ask(&self, request: &Request) -> Result<Response, String> {
-        self.ask_within(request, door::TIMEOUT)
-    }
-
-    fn ask_within(&self, request: &Request, limit: Duration) -> Result<Response, String> {
-        match door::ask_within(&self.door, request, limit) {
-            Ok(Response::Refused { reason }) => Err(reason),
-            Ok(response) => Ok(response),
-            Err(_) => Err("the box is busy, try again in a moment".into()),
-        }
+        self.door.ask(request)
     }
 
     fn accounts(&self) -> Result<Accounts, String> {
@@ -302,6 +303,9 @@ impl Web {
         let token = asked.cookie(COOKIE).unwrap_or_default();
         let who = held(&self.sessions).whose(token, &accounts.people);
         let claimed = !accounts.people.is_empty();
+        if !claimed && self.boxes.in_a_cluster() {
+            return self.nobody_here();
+        }
         let in_setup = matches!(asked.path.as_str(), "/setup" | "/setup/you" | "/setup/name");
         if claimed == in_setup {
             return Answer::go_to(if claimed { "/" } else { "/setup" });
@@ -348,7 +352,7 @@ impl Web {
             return verdict.clone();
         }
         let limit = door::HEALTH_LIMIT + door::TIMEOUT;
-        let verdict = match self.ask_within(&Request::Health {}, limit) {
+        let verdict = match self.door.ask_within(&Request::Health {}, limit) {
             Ok(Response::Health {
                 verdict: Verdict::Pass {},
             }) => Ok(()),

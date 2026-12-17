@@ -7,7 +7,9 @@
 
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::rand::{self, SystemRandom};
-use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
+use aws_lc_rs::signature::{
+    ECDSA_P256_SHA256_ASN1, ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair, UnparsedPublicKey,
+};
 
 use crate::{Failed, sha256};
 
@@ -42,8 +44,58 @@ impl std::fmt::Debug for Made {
 /// When the library does not do its part.
 pub fn authority(name: &str, now: u64) -> Result<Made, Failed> {
     let (key, secret) = new_key()?;
-    let itself = sequence(&[&public(&key)?]);
-    let extensions = [
+    let who = authority_name(name);
+    let extensions = authority_extensions(&key, name)?;
+    let der = certificate(&key, &who, &key, &who, (now, AUTHORITY_DAYS), &extensions)?;
+    Ok(Made {
+        certificate: pem("CERTIFICATE", &der),
+        key: pem("PRIVATE KEY", &secret),
+    })
+}
+
+fn authority_name(name: &str) -> String {
+    format!("pipeOS authority for {name}")
+}
+
+/// Whether `made` is an authority for `name` just as [`authority`] makes
+/// them, and nothing else: one certificate that belongs to the key and can
+/// sign for that name alone. It is asked of one that another box made, before
+/// anybody is asked to trust it.
+#[must_use]
+pub fn is_authority(made: &Made, name: &str) -> bool {
+    is_made_as_here(made, name).unwrap_or(false)
+}
+
+fn is_made_as_here(made: &Made, name: &str) -> Option<bool> {
+    use rustls::pki_types::CertificateDer;
+    use rustls::pki_types::pem::PemObject;
+    if made.certificate.len() > LONGEST || made.key.len() > LONGEST {
+        return Some(false);
+    }
+    let der = CertificateDer::from_pem_slice(made.certificate.as_bytes()).ok()?;
+    let secret = unpem(&made.key)?;
+    if pem("CERTIFICATE", &der) != made.certificate || pem("PRIVATE KEY", &secret) != made.key {
+        return Some(false);
+    }
+    let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &secret).ok()?;
+    // everything in it follows from the name and the key but three things: the
+    // number, when it begins, and the signature. So it is written again with
+    // those, and has to come out the same
+    let who = authority_name(name);
+    let serial = der.get(15..31)?;
+    let begins = 31 + algorithm().len() + named(&who).len() + 2;
+    let begins = moment_of(der.get(begins..begins + 15)?)?;
+    let days = (begins + DAY, AUTHORITY_DAYS);
+    let signed = to_be_signed(serial, &key, &who, &who, days, &authority_extensions(&key, name).ok()?).ok()?;
+    let rest = der.get(4..)?.strip_prefix(signed.as_slice())?;
+    let signature = rest.strip_prefix(algorithm().as_slice())?.get(3..)?;
+    let public = UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, key.public_key().as_ref());
+    Some(public.verify(&signed, signature).is_ok() && whole(&signed, signature) == *der)
+}
+
+fn authority_extensions(key: &EcdsaKeyPair, name: &str) -> Result<Vec<Vec<u8>>, Failed> {
+    let itself = sequence(&[&public(key)?]);
+    Ok(vec![
         // it signs certificates, and none of those signs another
         extension(
             &[0x55, 0x1d, 0x13],
@@ -70,13 +122,7 @@ pub fn authority(name: &str, now: u64) -> Result<Made, Failed> {
         // and only for servers
         for_servers(),
         extension(&[0x55, 0x1d, 0x0e], false, &tagged(0x04, &sha256(&itself)[..20])),
-    ];
-    let who = format!("pipeOS authority for {name}");
-    let der = certificate(&key, &who, &key, &who, (now, AUTHORITY_DAYS), &extensions)?;
-    Ok(Made {
-        certificate: pem("CERTIFICATE", &der),
-        key: pem("PRIVATE KEY", &secret),
-    })
+    ])
 }
 
 /// Makes a certificate for `name`, signed by `authority`, which is the one
@@ -106,7 +152,7 @@ pub fn signed_by(authority: &Made, name: &str, now: u64) -> Result<Made, Failed>
         &key,
         name,
         &signer,
-        &format!("pipeOS authority for {name}"),
+        &authority_name(name),
         (now, CERTIFICATE_DAYS),
         &extensions,
     )?;
@@ -144,28 +190,47 @@ fn certificate(
     (from, days): (u64, u64),
     extensions: &[Vec<u8>],
 ) -> Result<Vec<u8>, Failed> {
-    // ecdsa-with-SHA256
-    let algorithm = sequence(&[&tagged(0x06, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02])]);
     let mut serial = [0; 16];
     rand::fill(&mut serial).map_err(|_| Failed("get random numbers"))?;
     // a positive number with no empty byte in front
     serial[0] = serial[0] & 0x7f | 0x40;
+    let signed = to_be_signed(&serial, key, subject, issuer, (from, days), extensions)?;
+    let signature = signer.sign(&SystemRandom::new(), &signed).map_err(|_| Failed("sign"))?;
+    Ok(whole(&signed, signature.as_ref()))
+}
+
+/// ecdsa-with-SHA256
+fn algorithm() -> Vec<u8> {
+    sequence(&[&tagged(0x06, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02])])
+}
+
+/// A certificate, of what is signed and the signature.
+fn whole(signed: &[u8], signature: &[u8]) -> Vec<u8> {
+    sequence(&[signed, &algorithm(), &tagged(0x03, &[&[0], signature].concat())])
+}
+
+/// The part of a certificate that is signed.
+fn to_be_signed(
+    serial: &[u8],
+    key: &EcdsaKeyPair,
+    subject: &str,
+    issuer: &str,
+    (from, days): (u64, u64),
+    extensions: &[Vec<u8>],
+) -> Result<Vec<u8>, Failed> {
     let extensions: Vec<&[u8]> = extensions.iter().map(Vec::as_slice).collect();
     // from a day before, for a device whose clock is a little behind
     let from = from.saturating_sub(DAY);
-    let signed = sequence(&[
+    Ok(sequence(&[
         &tagged(0xa0, &[0x02, 0x01, 0x02]),
-        &tagged(0x02, &serial),
-        &algorithm,
+        &tagged(0x02, serial),
+        &algorithm(),
         &named(issuer),
         &sequence(&[&time(from), &time(from + days * DAY)]),
         &named(subject),
         &public(key)?,
         &tagged(0xa3, &sequence(&extensions)),
-    ]);
-    let signature = signer.sign(&SystemRandom::new(), &signed).map_err(|_| Failed("sign"))?;
-    let signature = [&[0], signature.as_ref()].concat();
-    Ok(sequence(&[&signed, &algorithm, &tagged(0x03, &signature)]))
+    ]))
 }
 
 /// One value in DER: what it is, how long, and the value.
@@ -210,6 +275,24 @@ fn time(seconds: u64) -> Vec<u8> {
     }
 }
 
+/// The moment that [`time`] wrote so, until 2049.
+fn moment_of(written: &[u8]) -> Option<u64> {
+    let year = std::str::from_utf8(written.get(2..4)?).ok()?.parse::<u64>().ok()?;
+    let (mut low, mut high) = (0, 80 * 366 * DAY);
+    // as text they are in the order of time, once the century is the same
+    (year < 50).then_some(())?;
+    low += 30 * 365 * DAY;
+    while low < high {
+        let middle = low.midpoint(high);
+        if time(middle).as_slice() < written {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    (time(low) == written).then_some(low)
+}
+
 /// The date that many days after 1970-01-01.
 fn date(days: u64) -> (u64, u64, u64) {
     // counted in years that begin in March, so a leap day is a year's last
@@ -224,6 +307,9 @@ fn date(days: u64) -> (u64, u64, u64) {
     );
     (era * 400 + year + u64::from(month <= 2), month, day)
 }
+
+/// Neither text of an authority is longer.
+const LONGEST: usize = 4096;
 
 const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -296,5 +382,27 @@ mod tests {
         ] {
             assert_eq!(date(days), want);
         }
+    }
+
+    #[test]
+    fn only_an_authority_made_as_here_is_one() {
+        let name = "pipeos.local";
+        let now = 1_797_500_000;
+        let good = authority(name, now).unwrap();
+        assert!(is_authority(&good, name));
+        let with = |certificate: &str, key: &str| {
+            let made = Made {
+                certificate: certificate.into(),
+                key: key.into(),
+            };
+            is_authority(&made, name)
+        };
+        let wider = authority("local", now).unwrap();
+        assert!(!with(&wider.certificate, &wider.key), "for more than the name");
+        assert!(!with(&good.certificate, &wider.key), "another's key");
+        let leaf = signed_by(&good, name, now).unwrap();
+        assert!(!with(&leaf.certificate, &leaf.key), "not an authority");
+        assert!(!with(&format!("{0}{0}", good.certificate), &good.key), "two");
+        assert!(!with("-----BEGIN CERTIFICATE-----", &good.key));
     }
 }
