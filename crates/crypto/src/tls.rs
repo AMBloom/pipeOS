@@ -39,6 +39,7 @@ use rustls::{
     SignatureScheme, StreamOwned,
 };
 
+use crate::password::{hex, unhex};
 use crate::{Algorithm, Failed, SEED_LEN, SigningKey, sha256, verify};
 
 /// aws-lc, offering this one way to agree on keys.
@@ -204,6 +205,30 @@ pub struct KnownBy {
     pub ed25519: [u8; 32],
     /// Of the ML-DSA-87 key, as X.509 writes a public key.
     pub ml_dsa_87: [u8; 32],
+}
+
+impl KnownBy {
+    /// The box's permanent id: 32 hexadecimal digits, worked out from both
+    /// keys, so that no box can take another's.
+    #[must_use]
+    pub fn id(&self) -> String {
+        hex(&sha256(&[&b"pipeos-box-id"[..], &self.ed25519, &self.ml_dsa_87].concat())[..16])
+    }
+
+    /// Both fingerprints, as hexadecimal text.
+    #[must_use]
+    pub fn as_text(&self) -> (String, String) {
+        (hex(&self.ed25519), hex(&self.ml_dsa_87))
+    }
+
+    /// The same, read again; `None` if either is not 32 bytes of it.
+    #[must_use]
+    pub fn from_text(ed25519: &str, ml_dsa_87: &str) -> Option<Self> {
+        Some(KnownBy {
+            ed25519: unhex(ed25519)?.try_into().ok()?,
+            ml_dsa_87: unhex(ml_dsa_87)?.try_into().ok()?,
+        })
+    }
 }
 
 impl Identity {

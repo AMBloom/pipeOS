@@ -28,6 +28,7 @@ update from that branch's releases.
 - `crates/` holds the code, one Rust workspace. `pipeos` is the unprivileged
   program and the command people type. `pipeosd` is the small privileged one.
   `door` is the fixed list of things the first may ask of the second.
+  `cluster` is the rules that several boxes keep together by.
   `crypto` is all the cryptography, and the only crate that may name a
   cryptography library.
 - `vendor/` holds the source of every outside library, and

@@ -23,6 +23,7 @@ pub fn esc(text: &str) -> String {
 pub fn icon(name: &str, class: &str) -> String {
     let line = match name {
         "home" => "M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z",
+        "boxes" => "M3 4h18v6H3zM3 14h18v6H3zM6.500 7h.01M6.500 17h.01",
         "box" => "M3 8h18v8H3zM6.500 12h.01M11 12h7",
         "person" => "M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 20.500c.5-4 3.500-5.500 8-5.500s7.500 1.500 8 5.500",
         "key" => "M8 11a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9zM11.300 12.200L20 3.500M16 7.500l3 3",
@@ -123,12 +124,26 @@ pub fn alone(title: &str, step: Option<(usize, usize)>, body: &str) -> String {
 }
 
 /// The pages in the sidebar: address, name and icon.
-const PAGES: &[(&str, &str, &str)] = &[("/", "Home", "home"), ("/users", "Users", "person")];
+const PAGES: &[(&str, &str, &str)] = &[
+    ("/", "Home", "home"),
+    (CLUSTER, "Cluster", "boxes"),
+    ("/users", "Users", "person"),
+];
+
+/// The page that a box by itself does not have.
+const CLUSTER: &str = "/cluster";
+
+/// Where a page is shown: on which box, and whether that is in a cluster.
+pub struct On<'a> {
+    pub box_name: &'a str,
+    pub in_a_cluster: bool,
+}
 
 /// A page of the dashboard. The sidebar has the pages this person may open.
-pub fn page(box_name: &str, who: &Account, at: &str, title: &str, body: &str) -> String {
+pub fn page(on: &On<'_>, who: &Account, at: &str, title: &str, body: &str) -> String {
     let links: String = PAGES
         .iter()
+        .filter(|page| on.in_a_cluster || page.0 != CLUSTER)
         .filter(|page| super::routes::who_may("GET", page.0).includes(Some(who.role)))
         .map(|(address, name, picture)| {
             let current = if *address == at { r#" aria-current="page""# } else { "" };
@@ -140,7 +155,7 @@ pub fn page(box_name: &str, who: &Account, at: &str, title: &str, body: &str) ->
         .collect();
     let body = format!(
         r#"<div class="frame"><div class="side" id="side"><p class="name">{name}<small>pipeOS {version}</small></p><nav aria-label="Pages"><ul>{links}</ul><ul><li><a href="/me"{me}>{person}{who}</a></li></ul></nav></div><main><header class="bar"><button class="btn flat menu" aria-expanded="false" aria-controls="side" aria-label="Pages">{menu}</button><h1>{title}</h1></header><div class="column">{body}</div></main></div>"#,
-        name = esc(box_name),
+        name = esc(on.box_name),
         version = release::Version::built_as_text(),
         me = if at == "/me" { r#" aria-current="page""# } else { "" },
         person = icon("person", ""),
@@ -148,7 +163,7 @@ pub fn page(box_name: &str, who: &Account, at: &str, title: &str, body: &str) ->
         menu = icon("menu", ""),
         title = esc(title),
     );
-    whole(&format!("{title} - {box_name}"), &body)
+    whole(&format!("{title} - {}", on.box_name), &body)
 }
 
 /// Whether this person's role is an Owner's.

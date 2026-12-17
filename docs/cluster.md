@@ -1,8 +1,11 @@
 # What a cluster is
 
-Status: **draft for review** (issue #400, with #428, #430, #359). Nothing here
-is built. Lines marked *proposed* are mine; everything else is decided, with
-the issue it is recorded on.
+Status: **draft for review** (issue #400, with #428, #430, #359). Built so
+far: sections 3, 4 and 7, the one click of section 5, and from section 6 the
+member list, the version, the health verdict and the count. The rules are in
+`crates/cluster`, the keys and the list are kept by `pipeosd`
+(`membership.rs`), and what goes over the network is in
+`crates/pipeos/src/boxes`. `scripts/check-cluster` runs four boxes.
 
 ## 1. In one paragraph
 
@@ -32,13 +35,14 @@ address alive; backup keeps the work alive (#433).
 
 ## 3. Identity and trust
 
-- Each box has an id it never loses, from its hardware, and a name its Owner
-  gives it. Both are carried from the current version.
-- Each box has its own certificate authority, made at setup. That authority
-  is the box's identity in a cluster. Boxes talk to each other over mutual
-  TLS, each checking the other against the member list. This is the current
-  version's mechanism (`web/cluster.py`) and is carried.
-- **A box is never a person.** A box's certificate lets it ask another box
+- Each box has two keys of its own, Ed25519 and ML-DSA-87, made the first
+  time it starts. They are the box's identity in a cluster. Its id is worked
+  out from both, so it cannot be claimed by another box.
+- Boxes talk over TLS 1.3, and each end proves that it has both keys. They
+  are plain keys and not certificates: the member list says which keys belong
+  to the cluster, nothing in them runs out, and a box whose clock is wrong
+  can still join.
+- **A box is never a person.** A box's keys let it ask another box
   for the things in section 6 and nothing else. It is never treated as an
   Owner session. The current version treats a member's certificate as a
   signed-in administrator; that is not carried (#391).
@@ -51,7 +55,7 @@ One record per box:
 |---|---|
 | id | the box's permanent id |
 | name | the name its Owner gave it |
-| authority | the fingerprints of the box's certificate authority, one for its Ed25519 certificates and one for its ML-DSA-87 certificates (`docs/core.md` section 9) |
+| authority | the fingerprints of the box's two keys |
 | joined | the box's place in the join order: 1 for the box the cluster started on, then 2, 3, … |
 | removed | set when an Owner removes the box; the record is kept so the removal cannot be undone by an old copy of the list |
 
@@ -77,15 +81,25 @@ Three ways in. In none of them does a password cross between boxes (#359).
 1. **Installed by a member** (#431). The Owner opens "add a machine" on a
    member; the member installs the blank machine and hands it a membership
    made for it during the install. The new box arrives joined.
-2. **A new box during its setup** (#398). Setup sees a cluster on the network
-   and offers to join it. The new box shows a short code; an Owner
-   signed in on a member sees the waiting box and types the code. That proves
-   to each box that the other is the one the Owner means.
-3. **A box already in use.** The same code exchange, with an Owner signed in
-   on both.
+2. **A new box that nobody has claimed** (#359). It appears by itself on the
+   page of every member, and an Owner accepts all that wait with one click.
+   The page and the new box's own screen show the same six digits. Comparing
+   them is optional, and the page says what is risked without it: somebody on
+   the network could pass another machine off as the new box.
+3. **A box already in use** (not built). It shows a short code, which an
+   Owner types on a member. Until this is built such a box is not offered.
+
+The six digits come from the connection, both boxes' keys and a number from
+each box. The accepting box promises its number before it sees the other, so
+a machine between the two has one chance in a million of the same digits on
+both. The click goes to exactly the keys the digits were shown for, and the
+new box takes a membership only from a box it worked out digits with.
+
+A box that joined has no accounts. It shows which cluster it is in, and
+nobody can claim it: whoever could would be an Owner of a member.
 
 Leaving: an Owner removes a box from any member. The others stop accepting
-its certificate at once. Accounts and secrets that were copied to it from
+its keys at once, and it goes back to being by itself when it next hears them. Accounts and secrets that were copied to it from
 other boxes are listed for the Owner, since a box that has been taken away
 still holds them (#430).
 
@@ -116,7 +130,7 @@ and the member list itself.
   holder keeps the name until it goes down**; a box earlier in the order that
   comes back waits its turn.
 - The holder says so to the other members every few
-  seconds over the same mutual-TLS link. When a member has not heard from the
+  seconds over the same link. When a member has not heard from the
   holder for a set time, the earliest box in the join order that is up takes
   the name and announces it on the network. Before a planned restart or an
   update, the holder hands the name on first (#432).
@@ -159,6 +173,11 @@ and the member list itself.
   2026-12-11). The page that removes a box says so before the Owner
   confirms.
 
+Built so far: the cluster's authority, handed over at join and replaced at a
+removal. It is kept in `pipeosd`'s saved state until there is a vault (#439).
+Copying accounts is not built, so after the name moves nobody can sign in on
+the new holder unless they have an account there.
+
 ## 9. Versions and updates (#432)
 
 - Boxes one version apart work together fully. The member list and the
@@ -178,7 +197,7 @@ current version is, and shown as a list. More may work and is not promised.
 | | |
 |---|---|
 | Carried (as behaviour; the code is rewritten in Rust, `docs/core.md` section 8) | No head box; one cluster per box; nothing copied by itself; services and files per box; a box's own certificate authority as its identity; mutual TLS between members; discovery on the local network; one update at a time. |
-| Changed | One box answers `pipeos.local`, where every box did. A box's certificate is not an administrator. The member list has an order and keeps removals. Joining uses a code, not a password. Clustering is in the core, not something added. |
+| Changed | One box answers `pipeos.local`, where every box did. A box's keys are not an administrator. The member list has an order and keeps removals. Joining uses a code, not a password. Clustering is in the core, not something added. |
 | Dropped | Machine roles as part of the core (#214, later). Placing agents on other boxes. Toggling services on several boxes from one page. |
 
 ## 12. Decided (2026-12-10)
@@ -216,3 +235,11 @@ Sam, by answering questions.
 8. **Two certificates per box**, Ed25519 and ML-DSA-87, both recorded in the
    member list (section 4). The key exchange between boxes is P-384 with
    ML-KEM-1024.
+
+## 14. Decided (2026-12-17)
+
+1. **One click** accepts every new box that waits, and comparing the six
+   digits is optional (section 5). This replaces the typed code for new
+   boxes; a box already in use still needs one.
+2. **Keys, not certificates, between boxes** (section 3). This replaces
+   "two certificates per box" in section 13.

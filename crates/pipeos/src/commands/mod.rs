@@ -39,7 +39,6 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
             };
             the_box::clock(socket, &Request::SetClock { seconds })
         }
-        "announce" => the_box::announce(socket),
         "pages" => {
             crate::web::print_table();
             Ok(ExitCode::SUCCESS)

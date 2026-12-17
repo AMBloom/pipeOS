@@ -3,9 +3,10 @@
 
 use door::{Account, Request, Response, Role, Secret};
 
-use super::html::{alone, esc, field, group, icon, is_owner, page, picture, problem, row};
+use super::html::{On, alone, esc, field, group, icon, is_owner, page, picture, problem, row};
 use super::http::{Answer, Asked};
-use super::{Accounts, NOT_AN_ANSWER, Web, held};
+use super::{Accounts, Web, held};
+use crate::asks::NOT_AN_ANSWER;
 
 /// A page that says why there is no other.
 pub fn sorry(status: u16, why: &str) -> Answer {
@@ -33,7 +34,7 @@ pub fn file(path: &str) -> Option<Answer> {
     Some(Answer::file(kind, body.to_vec()).with("Cache-Control", "max-age=300".into()))
 }
 
-fn hero(picture: &str, title: &str, text: &str) -> String {
+pub(super) fn hero(picture: &str, title: &str, text: &str) -> String {
     format!(
         r#"<section class="hero">{picture}<h1 class="t">{}</h1><p class="quiet">{}</p></section>"#,
         esc(title),
@@ -47,7 +48,7 @@ fn form(to: &str, inside: &str, button: &str) -> String {
 }
 
 /// The same with a quiet button, where a page has more than one form.
-fn small_form(to: &str, inside: &str, button: &str) -> String {
+pub(super) fn small_form(to: &str, inside: &str, button: &str) -> String {
     form_with("btn", to, inside, button)
 }
 
@@ -74,6 +75,16 @@ impl Web {
             ("GET", "/recover", _) => Ok(recover_page("", "")),
             ("POST", "/recover", _) => Ok(self.recover(asked)),
             ("GET", "/", Some(who)) => Ok(self.home(who, accounts)),
+            ("GET", "/cluster", Some(who)) => Ok(self.cluster(who, "")),
+            ("GET", "/cluster/now", Some(who)) => Ok(Answer::page(200, self.cluster_now(who))),
+            ("POST", "/cluster/accept", Some(who)) => Ok(self.accept_boxes(who, asked)),
+            ("POST", "/cluster/rename", Some(who)) => {
+                let name = asked.typed("name").trim().to_lowercase();
+                Ok(self.cluster_changed(who, self.boxes.rename(asked.typed("id"), &name)))
+            }
+            ("POST", "/cluster/remove", Some(who)) => {
+                Ok(self.cluster_changed(who, self.boxes.remove(asked.typed("id"))))
+            }
             ("GET", "/me", Some(who)) => Ok(self.me(who, "")),
             ("POST", "/me/password", Some(who)) => Ok(self.my_password(who, asked)),
             ("POST", "/sign-out", Some(_)) => {
@@ -115,7 +126,15 @@ impl Web {
         done.unwrap_or_else(|why| not_now(&why))
     }
 
-    fn name_or_default(&self) -> String {
+    pub(super) fn page(&self, who: &Account, at: &str, title: &str, body: &str) -> String {
+        let on = On {
+            box_name: &self.name_or_default(),
+            in_a_cluster: self.boxes.in_a_cluster(),
+        };
+        page(&on, who, at, title, body)
+    }
+
+    pub(super) fn name_or_default(&self) -> String {
         self.box_name().unwrap_or_else(|| "pipeos".into())
     }
 
@@ -135,7 +154,8 @@ impl Web {
             &icon("box", "big"),
             "Name this box",
             "People reach it by this name on your network.",
-        ) + &form("/setup/name", &inside, "Continue");
+        ) + &self.digits_here()
+            + &form("/setup/name", &inside, "Continue");
         Answer::page(200, alone("Set up this box", Some((1, STEPS)), &body))
     }
 
@@ -289,6 +309,16 @@ impl Web {
                 r#"<a class="btn" href="/users">See users</a>"#,
             );
         }
+        if self.boxes.has_listened() {
+            for gone in self.boxes.members().iter().filter(|one| !one.up) {
+                needs += &row(
+                    &icon("boxes", ""),
+                    &format!("{} is not answering", gone.name),
+                    "Is it switched on, and is its cable in?",
+                    r#"<a class="btn" href="/cluster">See the cluster</a>"#,
+                );
+            }
+        }
         let (title, text) = match &well {
             Ok(()) if needs.is_empty() => ("This box is working", "Nothing needs you."),
             Ok(()) => ("This box is working", ""),
@@ -302,8 +332,11 @@ impl Web {
         if !needs.is_empty() {
             body += &group("Needs you", &needs, "");
         }
+        if is_owner(who) && !self.boxes.in_a_cluster() {
+            body += &self.live(who);
+        }
         body += &group("Checks", &checks, "");
-        Answer::page(200, page(&self.name_or_default(), who, "/", "Home", &body))
+        Answer::page(200, self.page(who, "/", "Home", &body))
     }
 
     fn me(&self, who: &Account, why: &str) -> Answer {
@@ -318,7 +351,7 @@ impl Web {
         let body = group("", &row(&icon("person", ""), &who.name, role_name(who.role), ""), "")
             + &form("/me/password", &inside, "Change it")
             + r#"<form method="post" action="/sign-out" class="go"><button class="btn">Sign out</button></form>"#;
-        Answer::page(200, page(&self.name_or_default(), who, "/me", "You", &body))
+        Answer::page(200, self.page(who, "/me", "You", &body))
     }
 
     fn my_password(&self, who: &Account, asked: &Asked) -> Answer {
@@ -379,7 +412,7 @@ impl Web {
                 "Change",
             )
             + &group("If every Owner forgets their password", &code, "");
-        Answer::page(200, page(&self.name_or_default(), who, "/users", "Users", &body))
+        Answer::page(200, self.page(who, "/users", "Users", &body))
     }
 
     /// Asks for a change to the accounts. Whoever's it is, is signed out by it.

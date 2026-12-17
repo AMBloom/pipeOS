@@ -51,13 +51,11 @@ Built in, and off until the owner turns it on:
 
 | Today | Next | Note |
 |---|---|---|
-| `pipeos-web` | core, rebuild | The dashboard and its API. |
+| `pipeos-web` | core, rebuild | The dashboard (`pipeos-dashboard`). The same program answers for `NAME.local`, and for `pipeos.local` while this box holds it, and speaks to the other boxes (`docs/cluster.md`): where the pages are not served, the name must not lead. It says the name, the address and "who is there?" to the network, and nothing else (#528). |
 | `pipeos-identity` | core, carry | The box's permanent id from its hardware. |
 | `pipeos-firewall`, `pipeos-net` | core, carry | Every wired port asks for an address by itself. Only the local network gets in, only to services that are on, and IPv4 only. If the rules cannot be loaded the box stays off the network (#528). |
 | `pipeos-look` | core, new | Once a day, fetches the signed version list from GitHub. Installs nothing (#456). |
 | `pipeos-clock` | core, new | Sets the clock from a public time server and keeps it right. `pipeosd` sets it when the Owner asks, and says when it cannot be right (#525). |
-| `pipeos-name` | core, new | Answers for `NAME.local` on the local network, or `pipeos.local` before the box has a name. It says the name and the address and nothing else (#528). |
-| `pipeos-mdns` | core, carry and change | Announces the box's own name; `pipeos.local` by one holder (#428). |
 | `pipeos-vault` | core, carry and change | Sealed to the TPM, not to values read from the hardware (#439). |
 | `pipeos-nas` | core, carry | The storage share; runs when the share is on. |
 | `pipeos-workspace` | core, carry | Mounts the data volume. |

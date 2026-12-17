@@ -109,3 +109,4 @@ dialog > * + * { margin-top: .85rem; } dialog h2 { font-size: 1.3rem; }
   .answers { flex-direction: column-reverse; } .answers .btn { min-height: 2.9rem; }
 }
 .form { display: grid; gap: 1.6rem; }
+.live { display: grid; gap: 2rem; } .live:empty { display: none; }

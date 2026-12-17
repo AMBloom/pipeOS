@@ -100,6 +100,19 @@ pub struct Certificate {
     pub key: Secret,
 }
 
+/// The authority that signs for `pipeos.local`, which the boxes of a cluster
+/// share (`docs/cluster.md` section 8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharedAuthority {
+    /// How many came before it. Of two, the boxes take the later one.
+    pub number: u64,
+    /// Its certificate, PEM text.
+    pub certificate: String,
+    /// Its key, PEM text.
+    pub key: Secret,
+}
+
 /// Everything `pipeos` may ask `pipeosd` to do. Adding a line here is how a
 /// new privileged action comes to exist, and each one gets a test.
 ///
@@ -184,6 +197,54 @@ pub enum Request {
     /// What the dashboard shows a browser to prove that it is this box. Made
     /// the first time it is asked for.
     Certificates {},
+    /// What this box proves who it is to another box with.
+    Identity {},
+    /// The boxes of this box's cluster: itself alone, or with others.
+    Cluster {},
+    /// Add a box that an Owner accepted.
+    AddMember {
+        /// What it goes by until an Owner gives it another name.
+        name: String,
+        /// Its two keys.
+        keys: cluster::Authority,
+    },
+    /// Give a box in the cluster another name.
+    RenameMember {
+        /// Which.
+        id: String,
+        /// The name.
+        name: String,
+    },
+    /// Take a box out of the cluster. The others get a new authority.
+    RemoveMember {
+        /// Which.
+        id: String,
+    },
+    /// Take in another member's copy of the list.
+    MergeMembers {
+        /// It.
+        members: cluster::Members,
+    },
+    /// The authority for `pipeos.local`, to hand to another member.
+    SharedAuthority {},
+    /// Take another member's authority, if it is later than this box's.
+    TakeAuthority {
+        /// It.
+        authority: SharedAuthority,
+    },
+    /// Join the cluster that accepted this box. Only for a box that nobody
+    /// has claimed and that is in no cluster.
+    Join {
+        /// The list, with this box in it.
+        members: cluster::Members,
+        /// The cluster's authority.
+        authority: SharedAuthority,
+    },
+    /// Show the six digits on the box's own screen.
+    ShowDigits {
+        /// Them.
+        digits: u32,
+    },
     /// Who may sign in to this box. Nobody: it has not been claimed.
     Accounts {},
     /// Claim a box that nobody has: make its first account, an Owner's.
@@ -370,6 +431,31 @@ pub enum Response {
         /// Them, `pipeos.local` first.
         certificates: Vec<Certificate>,
     },
+    /// The answer to [`Request::Identity`]: a seed for each key, as
+    /// hexadecimal text.
+    Identity {
+        /// For Ed25519.
+        ed25519: Secret,
+        /// For ML-DSA-87.
+        ml_dsa_87: Secret,
+    },
+    /// The answer to [`Request::Cluster`], and to each request that changes
+    /// it: how it is now.
+    Cluster {
+        /// This box's id.
+        id: String,
+        /// The list.
+        members: cluster::Members,
+        /// Which authority it has: two boxes that say the same have the same.
+        authority: String,
+    },
+    /// The answer to [`Request::SharedAuthority`].
+    SharedAuthority {
+        /// It.
+        authority: SharedAuthority,
+    },
+    /// The answer to [`Request::ShowDigits`].
+    Shown {},
     /// The answer to [`Request::Accounts`], and to each request that changes
     /// them: how they are now.
     Accounts {
