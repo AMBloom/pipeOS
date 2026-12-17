@@ -3,8 +3,21 @@
 This branch is the next version of pipeOS. It shares no history with `main`,
 which holds the frozen version that boxes in use run. `README.md` has the
 layout; `docs/core.md`, `docs/cluster.md` and `docs/boot-and-update.md` are
-the designs. Work is tracked in two milestones, `W27 single box` (built first)
-and `W27 cluster`. An issue has the form in `.github/ISSUE_TEMPLATE/work.md`.
+the designs. How the work is tracked is under "Issues" below.
+
+## Issues
+
+Three levels and no more: a day (label `epic`), the pieces under it
+(sub-issues), and the "Done when" lines in a piece. A piece has the form in
+`.github/ISSUE_TEMPLATE/work.md`.
+
+- A new idea or bug becomes a line in the piece it belongs to. A new issue is
+  made only when no piece fits.
+- What is not for W27 goes on the one list, #551.
+- A decision goes under "Decided" in the piece, not in a comment.
+- A line that needs a person and not code goes on #159, so that it does not
+  hold a finished piece open.
+- A piece closes when its last line is ticked.
 
 ## Nothing here may reach a box running the current version
 
