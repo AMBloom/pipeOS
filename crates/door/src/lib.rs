@@ -37,6 +37,54 @@ pub const UPDATE_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// How long a job may run. Then it is stopped.
 pub const JOB_LIMIT: Duration = Duration::from_secs(10 * 60);
 
+/// A password or a recovery code on its way through the door. It is not shown
+/// where a request or an answer is printed for a log.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(String);
+
+impl Secret {
+    /// Wraps the text.
+    #[must_use]
+    pub fn new(text: String) -> Self {
+        Secret(text)
+    }
+
+    /// The text itself.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret")
+    }
+}
+
+/// What a person may do on this box. The table is the dashboard's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Role {
+    /// Everything.
+    Owner,
+    /// Sees results, approves or rejects them, and asks for jobs.
+    Reviewer,
+    /// Sees how the box is, and what was published.
+    Viewer,
+}
+
+/// Someone who may sign in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Account {
+    /// The person's name, as they typed it.
+    pub name: String,
+    /// What they may do.
+    pub role: Role,
+}
+
 /// Everything `pipeos` may ask `pipeosd` to do. Adding a line here is how a
 /// new privileged action comes to exist, and each one gets a test.
 ///
@@ -117,6 +165,61 @@ pub enum Request {
     SetClock {
         /// Seconds since 1970-01-01, UTC.
         seconds: u64,
+    },
+    /// Who may sign in to this box. Nobody: it has not been claimed.
+    Accounts {},
+    /// Claim a box that nobody has: make its first account, an Owner's.
+    FirstOwner {
+        /// The person's name.
+        name: String,
+        /// Their password.
+        password: Secret,
+    },
+    /// Is this that person's password? A wrong one takes a second longer.
+    SignIn {
+        /// The name typed.
+        name: String,
+        /// The password typed.
+        password: Secret,
+    },
+    /// Give an Owner a new password, for the recovery code.
+    Recover {
+        /// The code typed.
+        code: Secret,
+        /// Which Owner.
+        name: String,
+        /// Their new password.
+        password: Secret,
+    },
+    /// Make a new recovery code, and end the old one.
+    NewRecoveryCode {},
+    /// Add an account.
+    AddAccount {
+        /// The person's name.
+        name: String,
+        /// What they may do.
+        role: Role,
+        /// Their password.
+        password: Secret,
+    },
+    /// Change what someone may do.
+    SetRole {
+        /// Whose account.
+        name: String,
+        /// What they may do from now on.
+        role: Role,
+    },
+    /// Give someone a new password.
+    SetPassword {
+        /// Whose account.
+        name: String,
+        /// The new password.
+        password: Secret,
+    },
+    /// Take an account away.
+    RemoveAccount {
+        /// Whose.
+        name: String,
     },
     /// Run a job now, as its own user, and wait for it: at most
     /// [`JOB_LIMIT`].
@@ -239,6 +342,25 @@ pub enum Response {
         waiting: Option<String>,
         /// What became of each version that was tried, oldest first.
         tried: Vec<Tried>,
+    },
+    /// The answer to [`Request::Accounts`], and to each request that changes
+    /// them: how they are now.
+    Accounts {
+        /// Who may sign in.
+        accounts: Vec<Account>,
+        /// Each time the recovery code was used, in seconds since 1970.
+        recovered: Vec<u64>,
+    },
+    /// The answer to [`Request::FirstOwner`] and
+    /// [`Request::NewRecoveryCode`]. It is not kept, and not said again.
+    RecoveryCode {
+        /// The code.
+        code: Secret,
+    },
+    /// The answer to [`Request::SignIn`], when the password was right.
+    SignedIn {
+        /// Whose it was.
+        account: Account,
     },
     /// The answer to [`Request::WriteOut`]: all of it is on the stick.
     WrittenOut {},
