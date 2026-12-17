@@ -1,0 +1,322 @@
+#!/usr/bin/python3 -I
+"""Four boxes in virtual machines, from switched off to a cluster that has
+counted primes together: the whole of the demo (#545, #548), by one command.
+It is for trying by hand, and is not a check: scripts/check-cluster goes
+through the same on every pull request with no virtual machine.
+
+usage: scripts/try-cluster [--look] [IMAGE]
+
+Each machine starts from a stick of its own, as a box does, and is on one
+network with the others and with this script, which gives out the addresses
+and does what an Owner does in a browser. IMAGE is a system image from
+scripts/build-trial; without it one is built from this checkout, into
+target/try-cluster, and used again until that is deleted.
+
+With --look it does nothing to the boxes: it starts them and opens Firefox on
+their network, at pipeos.local, for you to go through it yourself. Closing
+Firefox switches the boxes off.
+
+Needs what scripts/check-start needs, and user namespaces or root.
+"""
+import glob
+import http.cookiejar
+import os
+import re
+import shutil
+import signal
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BOXES = [1, 2, 3, 4]
+US = "10.9.0.1"
+PASSWORD = "four ordinary words"
+began = time.monotonic()
+
+
+def address(number):
+    return f"10.9.0.1{number}"
+
+
+def mac(number):
+    return f"52:54:00:00:00:0{number}"
+
+
+def say(what):
+    print(f"{time.monotonic() - began:6.1f} s  {what}", flush=True)
+
+
+def stop(why):
+    sys.exit(f"try-cluster: {why}")
+
+
+def wait_for(what, seconds, question):
+    """Asks until the answer is not nothing, and gives it."""
+    until = time.monotonic() + seconds
+    while not (answer := question()):
+        if time.monotonic() > until:
+            stop(f"{what}: not after {seconds} seconds")
+        time.sleep(0.3)
+    return answer
+
+
+# ---- before the network is there
+
+def prepare(image):
+    if image is None:
+        out = f"{HERE}/target/try-cluster"
+        if not os.path.exists(f"{out}/trial-built"):
+            # nothing, or what a build that failed left
+            shutil.rmtree(out, ignore_errors=True)
+        os.makedirs(out, exist_ok=True)
+        print("building the image, if it is not there", flush=True)
+        # the packages the checks have fetched already
+        os.environ.setdefault("PIPEOS_PACKAGE_CACHE", os.path.expanduser("~/.cache/pipeos/packages"))
+        if subprocess.run([f"{HERE}/scripts/build-trial", "--once", out], stdout=subprocess.DEVNULL).returncode:
+            stop("there is no image to start")
+        image, = glob.glob(f"{out}/pipeos-*.squashfs")
+    image = os.path.abspath(image)
+    work = tempfile.mkdtemp(prefix="try-cluster.", dir=os.path.dirname(image))
+    try:
+        os.mkdir(f"{work}/tools")
+        for package in glob.glob(f"{os.path.dirname(image)}/tool-packages/*.apk"):
+            subprocess.run(["tar", "-xzf", package, "-C", f"{work}/tools"], check=True, stderr=subprocess.DEVNULL)
+        for number in BOXES:
+            subprocess.run([f"{HERE}/scripts/make-stick", "--serial", image, f"{work}/stick{number}"],
+                           check=True, stdout=subprocess.DEVNULL)
+        alone = ["unshare", "--net", "--mount", "--pid", "--fork", "--kill-child", "--mount-proc"]
+        if os.getuid() != 0:
+            alone.insert(1, "--map-root-user")
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        return subprocess.run([*alone, sys.executable, "-I", __file__, "inside", work, *sys.argv[1:]]).returncode
+    finally:
+        shutil.rmtree(work)
+
+
+# ---- the network
+
+def ip(*words):
+    subprocess.run(["ip", *words], check=True)
+
+
+def make_network():
+    ip("link", "set", "lo", "up")
+    ip("link", "add", "switch", "type", "bridge")
+    ip("addr", "add", f"{US}/24", "dev", "switch")
+    ip("link", "set", "switch", "up")
+    for number in BOXES:
+        ip("tuntap", "add", f"box{number}", "mode", "tap")
+        ip("link", "set", f"box{number}", "master", "switch", "up")
+    threading.Thread(target=give_addresses, daemon=True).start()
+
+
+def give_addresses():
+    """The office's router, as far as the boxes need one: each asks for an
+    address (DHCP) and always gets the same."""
+    server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"switch")
+    server.bind(("", 67))
+    us = socket.inet_aton(US)
+    while True:
+        asked = server.recv(2000)
+        number = asked[33]
+        wanted, at = None, 240
+        while at < len(asked) and asked[at] != 255:
+            if asked[at] == 0:
+                at += 1
+                continue
+            if asked[at] == 53:
+                wanted = asked[at + 2]
+            at += 2 + asked[at + 1]
+        if number not in BOXES or wanted not in (1, 3):
+            continue
+        kind = 2 if wanted == 1 else 5
+        answer = (struct.pack("!4B", 2, 1, 6, 0) + asked[4:8] + bytes(8) + socket.inet_aton(address(number)) + us
+                  + bytes(4) + asked[28:44] + bytes(192) + asked[236:240]
+                  + bytes([53, 1, kind, 54, 4]) + us + bytes([51, 4]) + struct.pack("!I", 86400)
+                  + bytes([1, 4, 255, 255, 255, 0, 255]))
+        server.sendto(answer, ("255.255.255.255", 68))
+
+
+def who_is(name):
+    """The addresses that answer for a name, as any phone would ask."""
+    asks = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    asks.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(US))
+    label = name.encode()
+    asks.sendto(struct.pack("!6H", 7, 0, 1, 0, 0, 0) + bytes([len(label)]) + label + b"\5local\0"
+                + struct.pack("!HH", 1, 1), ("224.0.0.251", 5353))
+    found, until = set(), time.monotonic() + 0.5
+    while (left := until - time.monotonic()) > 0:
+        asks.settimeout(left)
+        try:
+            found.add(asks.recvfrom(9000)[1][0])
+        except TimeoutError:
+            break
+    return found
+
+
+# ---- the boxes
+
+class Box:
+    def __init__(self, work, number):
+        self.work, self.number, self.machine, self.starts = work, number, None, 0
+        trusting = ssl._create_unverified_context()
+        self.browser = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=trusting), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+    def switch_on(self):
+        self.starts += 1
+        self.log = f"{self.work}/box{self.number}-{self.starts}.log"
+        self.machine = subprocess.Popen(
+            [f"{HERE}/scripts/try-in-vm", "--tools", f"{self.work}/tools", "--tap", f"box{self.number}", mac(self.number),
+             "--until", "nothing ends this", "--deadline", "86400", "--stick", f"{self.work}/stick{self.number}", self.log],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def pull_the_plug(self):
+        # the cable first, so that nothing is said on the way down
+        ip("link", "set", f"box{self.number}", "nomaster")
+        self.machine.terminate()
+        self.machine.wait()
+        ip("link", "set", f"box{self.number}", "master", "switch", "up")
+
+    def page(self, path, **form):
+        site = f"https://{address(self.number)}"
+        data = urllib.parse.urlencode(form).encode() if form else None
+        request = urllib.request.Request(site + path, data, {"Origin": site})
+        try:
+            return self.browser.open(request, timeout=10).read().decode()
+        except (OSError, urllib.error.URLError):
+            return ""
+
+
+def count(box, on, below):
+    """Starts a count, and gives the page when it is over."""
+    box.page("/cluster/count", below=below, on=on)
+    return lambda: re.search(r"<b>([0-9,]+) primes below.*?(Right|Wrong).*?It took ([0-9.]+) seconds", box.page("/cluster"), re.S)
+
+
+def demo(boxes):
+    first = boxes[0]
+    holders = wait_for("a box answers to pipeos.local", 180, lambda: who_is("pipeos"))
+    say(f"{', '.join(sorted(holders))} answers to pipeos.local")
+    wait_for("the first box shows its setup page", 60, lambda: "Name this box" in first.page("/"))
+    first.page("/setup/name", name="desk")
+    first.page("/setup/you", name="Sam", password=PASSWORD)
+    say("the first box has a name and an Owner")
+
+    waiting = wait_for("three new boxes on its page", 180, lambda: (
+        found := re.findall(r'name="([0-9a-f]{32})" checked.*?check ([0-9]+ [0-9]+)', first.page("/"), re.S)) and len(found) == 3 and found)
+    say("three new boxes wait, with " + ", ".join(digits for _, digits in waiting))
+    for _, digits in waiting:
+        on_screen = any(f"its page shows {digits}" in open(box.log, errors="replace").read() for box in boxes[1:])
+        print("          " + digits + (" is on a box's own screen too" if on_screen else " IS ON NO BOX'S SCREEN"))
+    first.page("/cluster/accept", **{box: "on" for box, _ in waiting})
+    wait_for("four boxes in the cluster", 60, lambda: len(re.findall("Working", first.page("/cluster"))) == 4)
+    say("one click, and the four are a cluster, all working")
+
+    results = {}
+    for on, words in (("this", "one box"), ("all", "four boxes")):
+        primes, right, took = wait_for(f"{words} count", 600, count(first, on, 10_000_000_000)).groups()
+        results[on] = float(took)
+        say(f"{words}: {primes} primes below ten billion, {right.lower()}, in {took} seconds")
+    say(f"four are {results['this'] / results['all']:.1f} times as fast as one")
+
+    last = boxes[-1]
+    over = count(first, "all", 100_000_000_000)
+    wait_for("a fifth of the next count", 600, lambda: re.search(r">[2-9][0-9] percent, ", first.page("/cluster")))
+    last.pull_the_plug()
+    say(f"box {last.number} lost its power in the middle of a count")
+    last.switch_on()
+    primes, right, took = wait_for("the count ends all the same", 1200, over).groups()
+    say(f"the others finished it: {primes} primes below a hundred billion, {right.lower()}, in {took} seconds")
+    wait_for("it is back", 180, lambda: len(re.findall("Working", first.page("/cluster"))) == 4)
+    say("it is back in the cluster by itself")
+
+    old = wait_for("one holder", 60, lambda: len(found := who_is("pipeos")) == 1 and found)
+    holder = next(box for box in boxes if address(box.number) in old)
+    holder.pull_the_plug()
+    pulled = time.monotonic()
+    new = wait_for("another box answers to pipeos.local", 60, lambda: (found := who_is("pipeos")) and found != old and found)
+    say(f"the box that answered to pipeos.local lost its power, and {', '.join(new)} does after {time.monotonic() - pulled:.0f} seconds")
+    return right == "Right"
+
+
+def carry(browser):
+    """One connection of Firefox's, to the box that answers for its name."""
+    asked = b""
+    while b"\r\n\r\n" not in asked:
+        piece = browser.recv(4096)
+        if not piece or len(asked) > 65536:
+            return browser.close()
+        asked += piece
+    host, _, port = asked.split()[1].decode().rpartition(":")
+    try:
+        at = host if re.fullmatch(r"[0-9.]+", host) else sorted(who_is(host.removesuffix(".local")))[0]
+        box = socket.create_connection((at, int(port)), 5)
+    except (OSError, IndexError, ValueError):
+        browser.sendall(b"HTTP/1.1 502 no box has that name\r\n\r\n")
+        return browser.close()
+    browser.sendall(b"HTTP/1.1 200 here it is\r\n\r\n")
+
+    def pour(source, target):
+        try:
+            while data := source.recv(65536):
+                target.sendall(data)
+            target.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+    threading.Thread(target=pour, args=(box, browser), daemon=True).start()
+    pour(browser, box)
+
+
+def look(work):
+    """Firefox on the boxes' network. This machine's own way of finding names
+    does not reach there, so this script finds them for it, as a phone would."""
+    proxy = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        while True:
+            threading.Thread(target=carry, args=(proxy.accept()[0],), daemon=True).start()
+    threading.Thread(target=serve, daemon=True).start()
+    os.mkdir(f"{work}/firefox")
+    with open(f"{work}/firefox/user.js", "w") as settings:
+        settings.write('user_pref("network.proxy.type", 1);\nuser_pref("network.proxy.ssl", "127.0.0.1");\n'
+                       f'user_pref("network.proxy.ssl_port", {proxy.getsockname()[1]});\n')
+    wait_for("a box answers to pipeos.local", 180, lambda: who_is("pipeos"))
+    say("Firefox opens at pipeos.local. It warns once for each name: each box signs for itself")
+    subprocess.run(["firefox", "--no-remote", "--profile", f"{work}/firefox", "https://pipeos.local/"])
+    return True
+
+
+def inside(work, looks):
+    make_network()
+    boxes = [Box(work, number) for number in BOXES]
+    for box in boxes:
+        box.switch_on()
+    say("four boxes are switched on")
+    done = look(work) if looks else demo(boxes)
+    for box in boxes:
+        if box.machine.poll() is None:
+            box.machine.terminate()
+            box.machine.wait()
+    return 0 if done else 1
+
+
+if __name__ == "__main__":
+    given = sys.argv[1:]
+    if given[:1] == ["inside"]:
+        sys.exit(inside(given[1], "--look" in given))
+    images = [word for word in given if word != "--look"]
+    if len(images) > 1 or any(word.startswith("-") for word in images):
+        sys.exit(__doc__)
+    sys.exit(prepare(images[0] if images else None))
