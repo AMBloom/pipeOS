@@ -6,6 +6,7 @@ check. Every name is taken for this machine, and any certificate is taken.
 usage: scripts/in-firefox ADDRESS DIRECTORY-FOR-ITS-PROFILE
 """
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -17,6 +18,8 @@ with open(profile + "/user.js", "w") as settings:
                    'user_pref("marionette.port", 0);\n')
 firefox = subprocess.Popen(
     ["firefox", "--headless", "--marionette", "--remote-allow-system-access", "--no-remote", "--profile", profile],
+    # one Firefox wants to be told by the option, another by this
+    env={**os.environ, "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS": "1"},
     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     until = time.monotonic() + 60
