@@ -34,11 +34,11 @@ dd211936d544f4050924ce8aec078d24e7b1b036ae70b30bd07867349587c708  https://dl-cdn
 4ad962f26fb3c68365171233fe61e3c51bbee1cab35e8dc661198233daeab0dd  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/bash-5.3.9-r1.apk
 1ff3c2b1c451b35bc3efd2d7db697c3bc36506327e94876265e8d7bed7cd7f74  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/bridge-1.5-r5.apk
 62a7e37e43bbfc1f8525a00ad2125fd5897135dc93b849733884cb78ffd8e26c  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/brotli-libs-1.2.1-r0.apk
-5aa726009dd00e4b0f07cc78b8ed7310c02dd628e2cc093cd8d2af577538b88b  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-1.37.0-r32.apk
-d07c503fd58968b3246c37a03084f053e58aaa81e7317a89983e603e93c30b8b  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-binsh-1.37.0-r32.apk
-e21266291a4180a88d508b3860fc3efab6de57fce19f2ab97e25d2f4db462821  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-mdev-openrc-1.37.0-r32.apk
-6a6cab539234e6ac603c5ebb8bf063640ee048100d0164d84460eb22795dc957  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-openrc-1.37.0-r32.apk
-8508175bbaec1977ae84c661a1b2b6b93f389e117b536287845dfecace006e78  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-suid-1.37.0-r32.apk
+a3b1ce37f7196f6996a01815b530cbabbef2240880d453302b5a6e5bc9f24dc2  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-1.37.0-r35.apk
+be137b9cc3e728ce2535d1f32eaeb7700865e7595562c61a2962913e21bf7b6e  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-binsh-1.37.0-r35.apk
+c38de61017eae2ed4f8eb7f536a0def5bc293c5a071bdd326e7f238217aca90b  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-mdev-openrc-1.37.0-r35.apk
+39b17268be791e2c9295cc6370595a9cad8e3082bb4a43328f5ace4ec102b7fe  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-openrc-1.37.0-r35.apk
+c5a94b78c9daac963a5f916004cf96440e1099a43e0566f407b5057f0120ddbe  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-suid-1.37.0-r35.apk
 ca8de7a7469e2a04b9008eb728d6de1a6da691e09e3379d83dfd77bbfce4e3f9  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ca-certificates-20261020-r0.apk
 bb008f6d214b6af7576324659856fb63dc8dcb4373f8345ff706388696f1254d  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ca-certificates-bundle-20261020-r0.apk
 3539a3e11c1ef1516117d8179a546ac882086e94e0d78ad51d687b3fa2b3b5f2  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/c-ares-1.34.9-r0.apk
@@ -50,7 +50,7 @@ dac9a6bc36a5287d7c00b1076294edc73bb162fbff0e4802c0021c1db6ca7981  https://dl-cdn
 cc04ffc0d1bb7df029a90b629f92cf034eacae390f940690c60cb0bfe2a569b6  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/coreutils-fmt-9.11-r0.apk
 c06d02f68a5071bf1f4cd21fca43834f551044cee87d29cde0900358e1e4a2a6  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/coreutils-sha512sum-9.11-r0.apk
 4e2803c61f4459800ff9b9b335138a9dfca6aeae2d2ea09d2fe97f8b06c30780  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/cryptsetup-libs-2.8.6-r0.apk
-5739c568d90f23006d74ff82619e1a18447a6f698ae2af61970debe6658a7bea  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/cups-libs-2.4.19-r1.apk
+a6f320c3112f3cd3c27289bf21b63a47cd6e00a74f92f3a18eeaaaaca6ce6238  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/cups-libs-2.4.21-r0.apk
 531ae298451a4c1c44f563fc3b2eedc2c1d7e0a26a33bdfc0efe6faaff6a5942  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/curl-8.23.0-r0.apk
 10b9c934c3265e6f7dbb3796a5fe7002205961e90312b3f3433644bdeb17026b  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/dbus-libs-1.16.6-r0.apk
 ba6522d2e88296a44b71a7038043552256feb14564a1886030102a262843abac  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/device-mapper-libs-2.03.35-r3.apk
@@ -122,7 +122,7 @@ f854b75592662f5cf4057386deda2af70b88cf24c688ab516c45bb08039534a4  https://dl-cdn
 cf5c559cf8cc04e375534c4b96a64720c4f717eec639f124fb35449baa248f0f  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libwbclient-4.23.14-r0.apk
 6cd3eaa3b439f8439181eb863508d25e28bde27ea1f3f1ad27389c1384150487  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libxxhash-0.8.3-r1.apk
 f763d105c7e96c7cb6586986d819e42e61d01ed1d33ebdf9a5879ce56305fcda  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/linux-firmware-none-20260519-r0.apk
-cbfee19153c1665b5aee122d8272789a9190137cda7f0163671a24f30fc83af7  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/linux-lts-6.18.67-r0.apk
+313d5c22137a74258b03e0bac3e29f30f3ca4c6fc374cd415a71144c2c8e13ed  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/linux-lts-6.18.68-r0.apk
 73c327468bfd849bf078fb3d59516f1adc54685682dec6386d8d9d75c00e939d  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/linux-pam-1.7.1-r2.apk
 90aba5a62cd665329ccc6521f051351b4dd6486fda6f360d02fc7eac0320027a  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/lmdb-0.9.35-r0.apk
 14e8ea4fd6346de5d2fb899d5287ccc839d8e6f4e6f47d1677c533a1eeef69e8  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/lsof-4.99.6-r0.apk
@@ -184,9 +184,9 @@ fcfd689bdc96eec979a4a1046b65d844ba3698f268ab6b041793d013a64c658e  https://dl-cdn
 3301f6ccbeaea49cdd966c7e636898a8612fb8fe964a15f24f6d204b3944c3f3  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/skalibs-libs-2.15.0.0-r0.apk
 7e7c45c02d2f3d358711cad718bc6d6c0bc84f723f2c8e8b5876acf1d6c09e73  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/smartmontools-7.5-r0.apk
 5604c80887f99a4f058b3ab8ad30e626f8299d2c964c1defe199c19f0c188258  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/smartmontools-openrc-7.5-r0.apk
-a3f531b2d3633b0dee87caebb6a36c7533329307e4765e067ce1ba6bc3f9c317  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/sqlite-3.54.1-r0.apk
-af2609a06b57442f410b6e49d8037243d6fd4a5d9810449ba29f7f00383217a9  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/sqlite-libs-3.54.1-r0.apk
-4e3079af6bfb7ff406283fca446100744543defdbae4baa61b1787028e4d7739  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ssl_client-1.37.0-r32.apk
+5c16b83d67d2d07ba0a0a56f491f1dcd3fe93857b1c96fdaa3b409579fbd9a6e  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/sqlite-3.54.1-r1.apk
+62a785ac27234323eff314f85dde8ab5f90b5a85874d7823e796707a77b209e5  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/sqlite-libs-3.54.1-r1.apk
+80d68aab6e9dbab419e3c0b1db4ad09ba3bd383fcb70661508fc2f1a2625bbcf  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ssl_client-1.37.0-r35.apk
 56004bfdd152fed426328f8a0870cad3e4e4fc99f3bbeb8c56c2e54d63c762d2  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/talloc-2.4.4-r1.apk
 36479d87b3e9783a0093741a8f752c8d51082a01ad73836d144705c391de361e  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/tdb-libs-1.4.15-r1.apk
 f92633775d11a22dc55517dff9671deff28687e83588234d1c1f21d1aead1cce  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/tevent-0.17.1-r1.apk
