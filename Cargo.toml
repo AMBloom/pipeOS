@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/crypto", "crates/door", "crates/pipeos", "crates/pipeosd", "crates/release"]
+# never built: see its Cargo.toml
+exclude = ["crates/no-ring"]
 
 [workspace.package]
 # Not the release's version: that comes from the tag (crates/release).
@@ -20,8 +22,13 @@ release = { path = "crates/release" }
 libc = "0.2"
 # only crates/crypto may name this one (scripts/check-libraries)
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
+# the same: TLS, with aws-lc doing its cryptography
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[patch.crates-io]
+ring = { path = "crates/no-ring" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

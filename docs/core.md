@@ -394,7 +394,7 @@ remove it.
 | Use | What is used |
 |---|---|
 | Release signatures: the image, the version list, add-on bundles (#360) | Two signatures, Ed25519 and ML-DSA-87. Both must verify. The image carries both public keys from the first build. |
-| The link between boxes (#359) | Hybrid key exchange (P-384 with ML-KEM-1024). Each box proves who it is twice, with an Ed25519 certificate and an ML-DSA-87 certificate; both must check. A peer that offers classical only is refused. |
+| The link between boxes (#359) | Hybrid key exchange (P-384 with ML-KEM-1024). Each box proves who it is twice, with an Ed25519 key and an ML-DSA-87 key; both must check. A peer that offers classical only is refused. |
 | Browser to dashboard | Hybrid key exchange (X25519 with ML-KEM-768), which current browsers use when the server offers it. The certificate is classical; see the exceptions. |
 | The vault, saved state and backups (#439, #243) | Symmetric encryption with 256-bit keys, in an authenticated mode. A backup that must be encrypted to a public key uses a hybrid scheme. |
 
@@ -430,17 +430,23 @@ remove it.
   cannot be copied off, and the ML-DSA key as an encrypted file on the build
   machine. A hosted builder cannot reach either.
 
-- **Two certificates per box.** One certificate carries one kind of
-  signature, so each box holds an Ed25519 and an ML-DSA-87 certificate. The
-  link is made with one and the other is checked straight after; the member
-  list records both (`docs/cluster.md` section 4).
+- **Two keys per box.** Each box holds an Ed25519 and an ML-DSA-87 key and
+  proves both to the box at the other end. The ML-DSA-87 key makes the
+  connection. The Ed25519 key then signs a value that only the two ends of
+  that connection can work out, so a proof cannot be carried to another one.
+  The member list records both (`docs/cluster.md` section 4). *Proposed
+  2026-12-17 (#359):* these are plain public keys (RFC 7250), not
+  certificates as decided on 2026-12-11. The two proofs are the same. A
+  certificate would add dates, which a box with a wrong clock would refuse,
+  and nothing would read what else it says.
 - **ML-DSA certificates are a stable part of the TLS library.** Checked
   2026-12-11: on by default with aws-lc since rustls 0.23.44, for private
   certificate hierarchies, and ML-DSA-87 is among the signature schemes.
   Checked by running it, 2026-12-13: `crates/crypto` signs and verifies
   with ML-DSA-87 through aws-lc-rs 1.19 (a 2592-byte key, a 4627-byte
   signature), in its tests and on every box as one of the health checks.
-  Not yet run: an ML-DSA-87 certificate in a TLS connection. The library is pinned at 0.23.49 or later (#436).
+  Run 2026-12-17: an ML-DSA-87 key in a TLS connection, in the tests of
+  `crates/crypto/src/tls.rs`. The library is pinned at 0.23.49 or later (#436).
 
 **Exceptions.** These are also shown on the box, on the "what leaves this
 box" page (#397).

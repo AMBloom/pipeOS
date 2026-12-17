@@ -34,7 +34,7 @@ done < "$t/rows"
 # all cryptography goes through one module: a cryptography library is named
 # by crates/crypto and by no other crate (docs/core.md section 9, #446). A
 # new one is added to this list.
-cryptography='aws-lc-rs aws-lc-sys'
+cryptography='aws-lc-rs aws-lc-sys ring rustls rustls-pki-types rustls-webpki'
 for n in $cryptography; do
     grep -q "^$n\b" crates/crypto/Cargo.toml Cargo.toml || continue
     for f in crates/*/Cargo.toml; do
