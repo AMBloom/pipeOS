@@ -401,6 +401,58 @@ impl Boxes {
         Ok(())
     }
 
+    /// Copies an account to every other box that answers, or takes the
+    /// copies away. It says which boxes have it afterwards, by id, and what
+    /// went wrong with the others, by name.
+    pub fn copy_account(&self, name: &str, had: &[String], take_away: bool) -> (Vec<String>, Vec<String>) {
+        let others: Vec<(String, String, Option<Ipv4Addr>)> = {
+            let state = held(&self.state);
+            let others = state.members.now().into_iter().filter(|(id, _)| *id != self.id);
+            let at = |id: &str| {
+                let peer = state.peers.get(id).filter(|peer| peer.heard.elapsed() < QUIET);
+                peer.map(|peer| peer.at)
+            };
+            others
+                .map(|(id, member)| (id.to_string(), member.name.clone(), at(id)))
+                .collect()
+        };
+        let (mut have, mut failed) = (Vec::new(), Vec::new());
+        for (id, box_name, at) in others {
+            let has = had.contains(&id);
+            if take_away && !has {
+                continue;
+            }
+            let done = at.ok_or_else(|| "it does not answer".to_string()).and_then(|at| {
+                let ask = if take_away {
+                    Ask::DropAccount { name: name.into() }
+                } else {
+                    let copy = Request::CopyOfAccount {
+                        name: name.into(),
+                        to: id.clone(),
+                    };
+                    match self.door.ask(&copy)? {
+                        Response::AccountCopy { account } => Ask::TakeAccount(account),
+                        _ => return Err(crate::asks::NOT_AN_ANSWER.into()),
+                    }
+                };
+                let known = |who: &KnownBy| who.id() == id;
+                self.open(at, known)?.ask(&ask).map(drop)
+            });
+            match done {
+                Ok(()) if take_away => {}
+                Ok(()) => have.push(id),
+                Err(why) => {
+                    // what was there before is there still
+                    if has {
+                        have.push(id);
+                    }
+                    failed.push(format!("{box_name}: {why}"));
+                }
+            }
+        }
+        (have, failed)
+    }
+
     pub fn rename(&self, id: &str, name: &str) -> Result<(), String> {
         self.change(&Request::RenameMember {
             id: id.into(),
@@ -769,6 +821,15 @@ impl Boxes {
                 well: None,
             })),
             Ask::Authority {} if member => Ok(Told::Authority(self.authority_for(&id)?)),
+            // whether it is a member still, pipeosd looks at again
+            Ask::TakeAccount(account) if member => {
+                self.door.ask(&Request::TakeAccount { from: id, account })?;
+                Ok(Told::Done {})
+            }
+            Ask::DropAccount { name } if member => {
+                self.door.ask(&Request::DropAccount { from: id, name })?;
+                Ok(Told::Done {})
+            }
             Ask::Compare { commitment } if self.waits() => {
                 self.may_compare(from)?;
                 let number = password::token().map_err(|e| e.to_string())?;

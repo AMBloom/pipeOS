@@ -10,7 +10,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use crypto::password;
-use door::{Account, Role, Secret};
+use door::{Account, AccountCopy, Role, Secret};
 use serde::{Deserialize, Serialize};
 
 use crate::clock;
@@ -50,6 +50,12 @@ struct Kept {
     password: String,
     /// The number of the last change to this account.
     change: u64,
+    /// The id of the box it was copied from, if it was not made here.
+    #[serde(default)]
+    from: Option<String>,
+    /// The ids of the boxes it was copied to from here.
+    #[serde(default)]
+    copied_to: Vec<String>,
 }
 
 impl Kept {
@@ -58,6 +64,8 @@ impl Kept {
             name: self.name.clone(),
             role: self.role,
             change: self.change,
+            from: self.from.clone(),
+            copied_to: self.copied_to.clone(),
         }
     }
 }
@@ -253,6 +261,117 @@ impl Accounts {
         })
     }
 
+    /// An account as another box is to have it.
+    pub fn copy_of(&self, name: &str) -> Result<AccountCopy, String> {
+        let mut saved = self.read()?;
+        let kept = saved.find(name)?;
+        Ok(AccountCopy {
+            name: kept.name.clone(),
+            role: kept.role,
+            password: Secret::new(kept.password.clone()),
+        })
+    }
+
+    /// Writes down which boxes an account was copied to.
+    pub fn set_copies(&self, name: &str, to: &[String]) -> Result<(), String> {
+        self.change(|saved| {
+            saved.find(name)?.copied_to = to.to_vec();
+            Ok(())
+        })
+    }
+
+    /// Takes an account that an Owner copied from the member `from`. One
+    /// that was made here keeps its password and its role: another box does
+    /// not change what this box's own Owner set up.
+    pub fn take(&self, from: &str, copy: &AccountCopy) -> Result<(), String> {
+        let name = copy.name.trim();
+        if name.is_empty() || name.len() > LONGEST || name.chars().any(char::is_control) {
+            return Err("an account needs a name".into());
+        }
+        if !password::is_kept(copy.password.text()) {
+            return Err("that is not a password as a box keeps it".into());
+        }
+        self.change(|saved| {
+            match saved.find(name) {
+                Ok(here) if here.from.is_none() => {
+                    return Err("there is an account with that name on this box already, made here".into());
+                }
+                Ok(here) => {
+                    let was = here.role;
+                    if was != copy.role {
+                        saved.room_for(copy.role)?;
+                    }
+                    let here = saved.find(name)?;
+                    (here.role, here.password, here.from) = (copy.role, copy.password.text().into(), Some(from.into()));
+                }
+                Err(_) => {
+                    if saved.accounts.len() >= MOST {
+                        return Err(format!("a box has {MOST} accounts at most"));
+                    }
+                    saved.room_for(copy.role)?;
+                    saved.accounts.push(Kept {
+                        name: name.into(),
+                        role: copy.role,
+                        password: copy.password.text().into(),
+                        change: 0,
+                        from: Some(from.into()),
+                        copied_to: Vec::new(),
+                    });
+                }
+            }
+            saved.changed(name)?;
+            // somebody whose role was lowered here may have been the last
+            if saved.owners() == 0 && saved.accounts.iter().any(|kept| kept.from.is_none()) {
+                return Err("a box needs an Owner, and this would leave none".into());
+            }
+            Ok(())
+        })
+    }
+
+    /// Takes away an account that was copied here. If it was the only one,
+    /// the box is as it was before: in a cluster, with nobody on it.
+    pub fn drop_copied(&self, name: &str) -> Result<(), String> {
+        self.change(|saved| {
+            let Ok(here) = saved.find(name) else {
+                return Ok(());
+            };
+            if here.from.is_none() {
+                return Err("that account was made on this box, and is removed there".into());
+            }
+            let name = here.name.clone();
+            saved.accounts.retain(|kept| kept.name != name);
+            if saved.accounts.is_empty() {
+                Ok(())
+            } else {
+                an_owner_is_left(saved)
+            }
+        })
+    }
+
+    /// For a box that was taken out of its cluster: the accounts that were
+    /// copied to it go, and those it copied elsewhere are its own alone. An
+    /// Owner who was copied here stays if there would be none otherwise.
+    pub fn forget_copied(&self) -> Result<(), String> {
+        self.change(|saved| {
+            let own_owner = saved
+                .accounts
+                .iter()
+                .any(|kept| kept.from.is_none() && kept.role == Role::Owner);
+            let nobody_made_here = saved.accounts.iter().all(|kept| kept.from.is_some());
+            saved
+                .accounts
+                .retain(|kept| kept.from.is_none() || (kept.role == Role::Owner && !own_owner && !nobody_made_here));
+            for kept in &mut saved.accounts {
+                (kept.from, kept.copied_to) = (None, Vec::new());
+            }
+            if saved.accounts.is_empty() {
+                // as new: whoever claims it gets a code of their own
+                (saved.recovery, saved.code_kept) = (String::new(), false);
+            }
+            Ok(())
+        })
+    }
+
     pub fn remove(&self, name: &str) -> Result<(), String> {
         self.change(|saved| {
             let name = saved.find(name)?.name.clone();
@@ -301,6 +420,8 @@ fn new_account(name: &str, role: Role, password: &Secret) -> Result<Kept, String
         role,
         password: kept_password(password)?,
         change: 0,
+        from: None,
+        copied_to: Vec::new(),
     })
 }
 

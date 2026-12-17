@@ -46,8 +46,9 @@ pub const NAME: Part = Part {
 /// Who may sign in, and the recovery code (`accounts.rs`).
 pub const ACCOUNTS: Part = Part {
     name: "accounts",
-    writes: 1,
-    reads: 1..=1,
+    // 2: an account says where it was copied from, and where to
+    writes: 2,
+    reads: 1..=2,
     upgrade: |_, content| content,
 };
 
@@ -125,6 +126,11 @@ pub struct State {
 
 impl State {
     /// The saved state kept in `dir`. Nothing is read or made yet.
+    /// The same state, for another part of it.
+    pub fn again(&self) -> Self {
+        State { dir: self.dir.clone() }
+    }
+
     pub fn at(dir: &Path) -> Self {
         State { dir: dir.into() }
     }

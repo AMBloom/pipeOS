@@ -193,8 +193,19 @@ and the member list itself.
 
 Built so far: the cluster's authority, handed over at join and replaced at a
 removal. It is kept in `pipeosd`'s saved state until there is a vault (#439).
-Copying accounts is not built, so after the name moves nobody can sign in on
-the new holder unless they have an account there.
+An Owner copies an account to every other box that answers, with one press
+on the Users page, and takes the copies away with another. What crosses is
+the password as a box keeps it, over the link between members, and a box
+takes one only from a member. A copy is changed on the box it was made on
+and copied again; an account that was made on a box is never changed by
+another box. A box that had nobody on it has people from then on, and no
+recovery code until an Owner there makes one.
+
+Not built: choosing which boxes, saying on the sign-in page which box
+somebody was on, copying again by itself after a password changes, and the
+list of what a removed box still holds. A box that hears that it was
+removed forgets the accounts that were copied to it; one that was lost or
+stolen does not hear, which is why a password that was on it is changed.
 
 ## 9. Versions and updates (#432)
 

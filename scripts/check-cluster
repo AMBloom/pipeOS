@@ -131,11 +131,16 @@ get 2 /setup/you -X POST -d 'name=Eve&password=four+ordinary+words' >/dev/null
 [ "$a" = 0 ] && [ ! -e "$t/box2/data/state/accounts" ] && r=ok || r=no
 row "a box that joined cannot be claimed by a stranger, who would own the whole cluster" "$r"
 
+copied=$(get 1 /users/copy -X POST -d name=Sam)
 within 20 held_by 10.9.0.11 && r=ok || r=no
 switch_off 1; before=$(date +%s)
 within 60 held_by "10.9.0.1$second" || { r=no; holders; }
 took=$(($(date +%s) - before))
 row "the holder is switched off, and the next box answers to pipeos.local ($took seconds)" "$r"
+a=$(get "$second" /sign-in -X POST -d 'name=Sam&password=four+ordinary+words')
+[ "$copied$a" = 303303 ] && [ "$(get "$second" /users)" = 200 ] && grep -q 'Copied here from desk' "$t/page" \
+    && ! cat "$t"/wire? | grep -aq 'pbkdf2' && r=ok || { r=no; echo "$copied $a"; sed -n 's/.*role="alert">\([^<]*\).*/\1/p' "$t/page"; }
+row "an Owner copied their account to every box, and signs in on the box the name moved to" "$r"
 switch_on 1; sleep 20
 held_by "10.9.0.1$second" && r=ok || { r=no; holders; }
 row "the first box comes back and waits its turn: the name stays where it is" "$r"

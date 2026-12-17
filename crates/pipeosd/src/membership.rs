@@ -130,6 +130,8 @@ fn merge(cluster: &Cluster, from: &str, theirs: &Members) -> Result<(), String> 
         if mine.was_removed(me) {
             *mine = Members::default();
             eprintln!("pipeosd: this box was removed from its cluster, and is by itself again");
+            // whoever was copied here was let in by that cluster
+            crate::accounts::Accounts::of(cluster.0.again()).forget_copied()?;
         }
         Ok(())
     })?;
@@ -137,6 +139,12 @@ fn merge(cluster: &Cluster, from: &str, theirs: &Members) -> Result<(), String> 
 }
 
 impl Cluster {
+    /// Whether a box is a member at this moment. Whoever asks holds
+    /// [`one_at_a_time`] for as long as the answer has to stay true.
+    pub fn has(&self, id: &str) -> Result<bool, String> {
+        Ok(self.change(|_, _| Ok(()))?.members.get(id).is_some())
+    }
+
     /// The cluster of the box whose saved state this is.
     pub fn of(state: State) -> Self {
         Cluster(state)
