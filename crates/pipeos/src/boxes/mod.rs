@@ -6,12 +6,15 @@
 //! are kept by `pipeosd`, which checks every change.
 
 mod around;
+mod count;
 mod limit;
+mod sieve;
 mod talk;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -24,7 +27,9 @@ use door::{Request, Response, Verdict};
 use crate::announce;
 use crate::asks::{Asks, NOT_AN_ANSWER};
 use around::{Around, Word};
+pub use count::LIMITS;
 pub use limit::Limit;
+pub use sieve::published;
 use talk::{Ask, Here, Talk, Told};
 
 /// Where boxes speak to each other, TCP and UDP.
@@ -148,6 +153,19 @@ pub struct Boxes {
     /// in, so that an older answer never replaces a newer one.
     asking: Mutex<()>,
     model: OnceLock<String>,
+    counts: Mutex<Counts>,
+    /// Whether this box counts a piece now.
+    is_counting: Arc<AtomicBool>,
+    /// The small primes, worked out once for every piece.
+    small: Arc<Mutex<sieve::Small>>,
+}
+
+/// The counts of primes this box gave out (#549).
+#[derive(Debug, Default)]
+struct Counts {
+    number: u64,
+    now: Option<count::Counting>,
+    before: Vec<count::Finished>,
 }
 
 impl Boxes {
@@ -188,6 +206,9 @@ impl Boxes {
             links: Mutex::new((Limit::new(STRANGER_LINKS), BTreeMap::new())),
             asking: Mutex::default(),
             model: OnceLock::new(),
+            counts: Mutex::default(),
+            is_counting: Arc::default(),
+            small: Arc::default(),
         });
         let run = |work: fn(&Arc<Boxes>)| {
             let boxes = boxes.clone();
@@ -393,6 +414,7 @@ impl Boxes {
             return;
         }
         self.decide();
+        self.call_to_count();
         let around = self.around.now();
         let (claimed, others, strangers) = {
             let state = held(&self.state);
@@ -702,10 +724,14 @@ impl Boxes {
                 }
                 Err(_) => return Ok(()),
             };
-            let told = self.told(ask, &talk.link, from, &mut comparing);
+            let is_a_member = || held(&self.state).members.get(&peer).is_some();
+            let told = match ask {
+                Ask::Count(piece) if is_a_member() => self.count_for(&mut talk, piece),
+                ask => self.told(ask, &talk.link, from, &mut comparing),
+            };
             // anyone else has had all the time there is, and so has a member
             // that was removed meanwhile
-            if held(&self.state).members.get(&peer).is_some() {
+            if is_a_member() {
                 talk.link.set_until(Instant::now() + TO_ANSWER);
             }
             talk.say(&told.unwrap_or_else(|why| Told::No { why }))?;

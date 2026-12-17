@@ -127,7 +127,10 @@ Read only, and only these:
   review, its notices;
 - for the file index (#220): the names and sizes of its files, never their
   contents;
-- the member list.
+- the member list;
+- to count the primes in a piece of numbers (#549): the one thing a box does
+  for another. It is built in, has a largest size, runs without root after
+  everything else on the box, and one at a time.
 
 What a person sees of this on the cluster page is limited by that person's
 role on the box the data came from. Doing anything on another box (approving
