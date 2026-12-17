@@ -11,6 +11,7 @@ mod html;
 mod http;
 mod pages;
 mod routes;
+mod updates;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};

@@ -8,7 +8,7 @@ use door::Account;
 use super::Web;
 use super::html::{alone, esc, group, icon, is_owner, problem, row};
 use super::http::{Answer, Asked};
-use super::pages::{hero, small_form};
+use super::pages::{hero, small_form, verdict};
 use crate::boxes::{LIMITS, Shown, published};
 
 impl Web {
@@ -195,7 +195,7 @@ impl Web {
             );
         }
         if !self.boxes.in_a_cluster() && !is_owner(who) {
-            body += &hero("", "One box", "This box is not in a cluster.");
+            body += &verdict("", "One box", "This box is not in a cluster.");
         }
         Answer::page(200, self.page(who, "/cluster", "Cluster", &body))
     }

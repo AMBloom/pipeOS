@@ -156,6 +156,13 @@ pub struct Ran {
 /// what it leaves behind is found.
 static RUNNING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
+/// A job that is running now, if one is.
+pub fn running() -> Option<String> {
+    let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+    let name = running.first()?.file_name()?;
+    Some(name.to_string_lossy().into_owned())
+}
+
 struct Running(PathBuf);
 
 impl Running {

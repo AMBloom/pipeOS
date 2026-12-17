@@ -34,6 +34,15 @@ pub fn file(path: &str) -> Option<Answer> {
     Some(Answer::file(kind, body.to_vec()).with("Cache-Control", "max-age=300".into()))
 }
 
+/// The same on a page that has its title already.
+pub(super) fn verdict(picture: &str, title: &str, text: &str) -> String {
+    format!(
+        r#"<section class="hero">{picture}<h2>{}</h2><p class="quiet">{}</p></section>"#,
+        esc(title),
+        esc(text)
+    )
+}
+
 pub(super) fn hero(picture: &str, title: &str, text: &str) -> String {
     format!(
         r#"<section class="hero">{picture}<h1 class="t">{}</h1><p class="quiet">{}</p></section>"#,
@@ -94,6 +103,10 @@ impl Web {
                 self.boxes.stop_count();
                 Ok(self.cluster_changed(who, Ok(())))
             }
+            ("GET", "/updates", Some(who)) => self.updates(who, ""),
+            ("GET", "/updates/back", Some(who)) => self.before_going_back(who),
+            ("POST", "/updates/back", Some(who)) => self.go_back(who, asked.typed("version")),
+            ("POST", "/updates/clock", Some(who)) => self.set_clock(who, asked.typed("seconds")),
             ("GET", "/me", Some(who)) => Ok(self.me(who, "")),
             ("POST", "/me/password", Some(who)) => Ok(self.my_password(who, asked)),
             ("POST", "/sign-out", Some(_)) => {
@@ -296,7 +309,11 @@ impl Web {
             let time = moment(now);
             match wrong {
                 None => checks += &row(&icon("yes", "ok"), "Clock", &time, ""),
-                Some(why) => needs += &row(&icon("clock", ""), "The clock is wrong", &format!("{time}: {why}"), ""),
+                Some(why) => {
+                    let end = r#"<a class="btn" href="/updates">Set it</a>"#;
+                    let end = if is_owner(who) { end } else { "" };
+                    needs += &row(&icon("clock", ""), "The clock is wrong", &format!("{time}: {why}"), end);
+                }
             }
         }
         checks += &row(&icon("yes", "ok"), "Version", &release::Version::built_as_text(), "");
@@ -333,11 +350,7 @@ impl Web {
             Ok(()) => ("This box is working", ""),
             Err(why) => ("This box needs you", why.as_str()),
         };
-        let mut body = format!(
-            r#"<section class="hero">{}<h2>{title}</h2><p class="quiet">{}</p></section>"#,
-            picture(well.is_ok()),
-            esc(text)
-        );
+        let mut body = verdict(&picture(well.is_ok()), title, text);
         if !needs.is_empty() {
             body += &group("Needs you", &needs, "");
         }
@@ -527,7 +540,7 @@ fn role_name(role: Role) -> &'static str {
 }
 
 /// A moment, as a page says it.
-fn moment(seconds: u64) -> String {
+pub(super) fn moment(seconds: u64) -> String {
     let (hour, minute) = (seconds / 3600 % 24, seconds / 60 % 60);
     format!("{} {hour:02}:{minute:02} UTC", release::list::Day::from_clock(seconds))
 }

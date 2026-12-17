@@ -23,6 +23,7 @@ pub fn esc(text: &str) -> String {
 pub fn icon(name: &str, class: &str) -> String {
     let line = match name {
         "home" => "M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z",
+        "down" => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.500v8M8.500 12.500l3.500 3.500 3.500-3.500",
         "boxes" => "M3 4h18v6H3zM3 14h18v6H3zM6.500 7h.01M6.500 17h.01",
         "box" => "M3 8h18v8H3zM6.500 12h.01M11 12h7",
         "person" => "M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 20.500c.5-4 3.500-5.500 8-5.500s7.500 1.500 8 5.500",
@@ -127,6 +128,7 @@ pub fn alone(title: &str, step: Option<(usize, usize)>, body: &str) -> String {
 const PAGES: &[(&str, &str, &str)] = &[
     ("/", "Home", "home"),
     (CLUSTER, "Cluster", "boxes"),
+    ("/updates", "Updates", "down"),
     ("/users", "Users", "person"),
 ];
 
