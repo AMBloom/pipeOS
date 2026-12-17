@@ -9,6 +9,8 @@
 //! signature file", #360): the two signature algorithms, each named as the
 //! signature file names it, and the two digests that file uses.
 
+pub mod tls;
+
 use std::fmt;
 
 use aws_lc_rs::signature::{self, KeyPair as _};

@@ -1,0 +1,15 @@
+[package]
+# An empty package in the place of `ring`, a second cryptography library.
+# rustls-webpki can use it instead of aws-lc. We never ask it to, but cargo
+# writes it into Cargo.lock all the same, and wants its source and that of
+# 14 packages for Windows. With this in its place none of them is here
+# (Cargo.toml, [patch.crates-io]), and a build that did ask for it fails.
+name = "ring"
+description = "Nothing: in the place of a library that is not used"
+version = "0.17.14"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[features]
+alloc = []

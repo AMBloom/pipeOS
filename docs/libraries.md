@@ -25,6 +25,12 @@ request, and the reason is what gets reviewed.
 | `unicode-ident` | `proc-macro2` | no, build only | Required by `proc-macro2`. |
 | `aws-lc-rs` | `crypto` | yes | The cryptography library: signatures (Ed25519, ML-DSA-87) and digests, as a Rust interface to aws-lc. Chosen on #446: no Rust implementation of ML-DSA has had an independent review. Only `crates/crypto` may name it. |
 | `aws-lc-sys` | `aws-lc-rs` | yes | aws-lc itself: C and assembly, with the Rust declarations of its functions. **The one C exception** to a core written in Rust (`docs/core.md` section 9). Compiled by the compiler `image/tools.lock` names, not the build machine's. |
+| `rustls` | `crypto` | yes | Encrypted connections (TLS 1.3): the dashboard's to a browser, and one box's to another (#359, #361). Written in Rust, so what reads a stranger's bytes first is not C. aws-lc does its cryptography. Only `crates/crypto` may name it. |
+| `rustls-webpki` | `rustls` | yes | Reads public keys and checks the signatures made with them in a connection. Required by `rustls`, by the same authors. |
+| `rustls-pki-types` | `rustls` | yes | The types for keys and certificates that the two above share, and the reading of PEM files. Required by `rustls`, by the same authors. |
+| `untrusted` | `rustls-webpki` | yes | Reads bytes from a stranger without ever going past their end. Required by `rustls-webpki`. |
+| `subtle` | `rustls` | yes | Compares secrets in a time that does not depend on what they are. Required by `rustls`. |
+| `once_cell` | `rustls` | yes | Works a value out once and keeps it. Required by `rustls`. |
 | `zeroize` | `aws-lc-rs` | yes | Wipes a secret from memory when it is no longer needed. Required by `aws-lc-rs`. |
 | `cc` | `aws-lc-sys` | no, build only | Runs the C compiler on aws-lc's source. It is told which compiler: the locked one. |
 | `cmake` | `aws-lc-sys` | no, build only | Required by `aws-lc-sys`, for its other way of building. Never run: the build sets `AWS_LC_SYS_CMAKE_BUILDER=0`. |
@@ -40,8 +46,11 @@ request, and the reason is what gets reviewed.
 
 `libc` is now also required by `cc` and `jobserver`, at build time.
 
-Not here yet, and expected: the TLS library (issues #359 and #361), which uses aws-lc
-through `aws-lc-rs`.
+**Not here, on purpose: `ring`,** a second cryptography library that
+`rustls-webpki` can use in place of aws-lc. Cargo would want its source, and
+that of 14 packages for Windows, though none would be built.
+`crates/no-ring` is an empty package in its place, and a build that asked
+for `ring` would fail.
 
 ## The one module
 
