@@ -49,6 +49,9 @@ const RUNS_SHOWN: usize = 5;
 /// has no limit yet.
 const LARGEST_FILE: u64 = 64 * 1024 * 1024;
 
+/// How many processes a job has at once.
+const MOST_PROCESSES: u32 = 512;
+
 /// How much of why a run did not work is kept: a job has a say in it.
 const WHY_SHOWN: usize = 120;
 
@@ -469,6 +472,9 @@ pub fn run(data: &Path, name: &str, limit: Duration, working: &Working) -> Resul
     let started = Command::new("prlimit")
         // what it prints is a file too, and root's
         .arg(format!("--fsize={LARGEST_FILE}"))
+        // so many that no script notices, and too few to fill the table of
+        // processes, with which nothing else could be started
+        .arg(format!("--nproc={MOST_PROCESSES}"))
         .args(["setpriv", "--no-new-privs"])
         .arg(folder.join("run"))
         .env_clear()
@@ -542,13 +548,22 @@ fn stop_all_of(user: u32) -> Result<(), String> {
     for _ in 0..100 {
         // all of them in one step, by one of their own: looking for them
         // one after another could miss one that was just started
-        let _ = Command::new("kill")
+        let helper = Command::new("kill")
             .args(["-KILL", "-1"])
             .uid(user)
             .gid(user)
             .stdin(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .spawn();
+        // the job can stop its own, this one too: it is not waited for long
+        if let Ok(mut helper) = helper {
+            let began = Instant::now();
+            while matches!(helper.try_wait(), Ok(None)) && began.elapsed() < Duration::from_secs(2) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            let _ = helper.kill();
+            let _ = helper.wait();
+        }
         let left = processes_of(user).map_err(|e| format!("what is running cannot be listed: {e}"))?;
         if left.is_empty() {
             return Ok(());

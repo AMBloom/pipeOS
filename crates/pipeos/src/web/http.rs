@@ -164,7 +164,7 @@ pub struct Answer {
     headers: Vec<(&'static str, String)>,
     pub body: Vec<u8>,
     /// Held until the answer is sent and gone.
-    held: Option<std::sync::Arc<()>>,
+    held: Vec<std::sync::Arc<()>>,
 }
 
 impl Answer {
@@ -179,7 +179,7 @@ impl Answer {
             kind,
             headers: Vec::new(),
             body,
-            held: None,
+            held: Vec::new(),
         }
     }
 
@@ -192,7 +192,7 @@ impl Answer {
 
     /// Holds something for as long as this answer is there.
     pub fn holding(mut self, held: std::sync::Arc<()>) -> Self {
-        self.held = Some(held);
+        self.held.push(held);
         self
     }
 

@@ -35,6 +35,9 @@ const LISTED: usize = 1000;
 /// How many files are read and sent at once: each is in memory whole.
 const FILES_AT_ONCE: usize = 4;
 
+/// And by one person, so that one cannot keep the others from theirs.
+const FILES_EACH: usize = 2;
+
 /// How many published runs are shown, the latest first.
 const SHOWN: usize = 50;
 
@@ -283,9 +286,16 @@ impl Web {
 
     /// One file. `side` is `held` or `published`.
     pub(super) fn result_file(&self, who: &Account, side: &str, asked: &Asked) -> Result<Answer, String> {
-        // counted by how many hold it
+        // counted by how many hold it: all in all, and this person's
         let sending = self.sending.clone();
-        if std::sync::Arc::strong_count(&sending) > FILES_AT_ONCE + 1 {
+        let mine = {
+            let mut each = super::held(&self.sending_each);
+            each.retain(|_, held| std::sync::Arc::strong_count(held) > 1);
+            each.entry(who.name.clone()).or_default().clone()
+        };
+        let many = std::sync::Arc::strong_count(&sending) > FILES_AT_ONCE + 1
+            || std::sync::Arc::strong_count(&mine) > FILES_EACH + 1;
+        if many {
             return Ok(super::pages::sorry(
                 429,
                 "Many files are being fetched. Try again in a moment.",
@@ -313,7 +323,7 @@ impl Web {
             let name = format!("attachment; filename*=UTF-8''{}", encoded(name));
             Answer::file("application/octet-stream", body).with("Content-Disposition", name)
         };
-        Ok(answer.holding(sending))
+        Ok(answer.holding(sending).holding(mine))
     }
 }
 

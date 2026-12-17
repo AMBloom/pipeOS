@@ -67,10 +67,11 @@ pub fn gather(data: &Path, job: &str, run: u64, from: &Path, user: u32, trusted:
         for (name, opened) in &files {
             let to = making.join(name);
             let mut file = OpenOptions::new().write(true).create_new(true).mode(0o640).open(&to)?;
-            room -= io::copy(&mut opened.take(room + 1), &mut file)?.min(room + 1);
-            if room == 0 {
+            let copied = io::copy(&mut opened.take(room + 1), &mut file)?;
+            if copied > room {
                 return Err(io::Error::other(format!("more than {} MB", MOST_BYTES / 1024 / 1024)));
             }
+            room -= copied;
             chown(&to, Some(0), Some(group))?;
             file.sync_all()?;
         }
