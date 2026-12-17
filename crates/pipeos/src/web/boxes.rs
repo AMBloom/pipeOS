@@ -27,6 +27,9 @@ impl Web {
             let rows: String = self.boxes.members().iter().map(member).collect();
             now += &group("Boxes", &rows, "Each keeps its own people, jobs and files.");
             now += &self.count();
+            if is_owner(who) {
+                now += &self.count_form();
+            }
         }
         if is_owner(who) {
             now += &self.waiting();
@@ -158,9 +161,6 @@ impl Web {
 
     pub(super) fn cluster(&self, who: &Account, why: &str) -> Answer {
         let mut body = problem(why) + &self.live(who);
-        if is_owner(who) && self.boxes.in_a_cluster() {
-            body += &self.count_form();
-        }
         let others: Vec<Shown> = self.boxes.members().into_iter().filter(|one| !one.is_this).collect();
         if is_owner(who) && !others.is_empty() {
             let choice = |boxes: &[Shown]| -> String {
@@ -188,6 +188,10 @@ impl Web {
                     "It keeps its own data. Every phone and computer that trusted pipeos.local is asked to trust it again.",
                 ),
                 "Take it out",
+            )
+            .replace(
+                "<form ",
+                r#"<form data-sure="Take this box out of the cluster?" data-lost="To have it back, it has to be accepted again." "#,
             );
         }
         if !self.boxes.in_a_cluster() && !is_owner(who) {

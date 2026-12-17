@@ -230,6 +230,11 @@ impl Run {
         }
     }
 
+    /// How many pieces there are in all.
+    pub fn pieces(&self) -> usize {
+        self.waiting.len() + self.out.len() + self.done.len()
+    }
+
     /// How many pieces each box has finished.
     pub fn shares(&self) -> BTreeMap<&str, usize> {
         let mut shares = BTreeMap::new();

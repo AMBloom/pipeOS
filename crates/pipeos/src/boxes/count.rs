@@ -24,9 +24,11 @@ use super::{Boxes, TO_ANSWER, held};
 pub const LIMITS: [u64; 3] = [10_000_000_000, 100_000_000_000, 1_000_000_000_000];
 const LARGEST_PIECE: u64 = 1 << 33;
 
-/// How many pieces a count is cut into: enough that no box waits long for the
-/// last one.
+/// How many pieces a count is cut into, enough that no box waits long for the
+/// last one; and the smallest, so that a box counts for longer than it takes
+/// to ask it.
 const PIECES: u64 = 250;
+const SMALLEST_PIECE: u64 = 100_000_000;
 
 /// How often a box says that it still counts, and how long it may say nothing.
 const STILL: Duration = Duration::from_secs(1);
@@ -69,7 +71,7 @@ pub struct CountShown {
 pub struct Share {
     pub name: String,
     pub pieces: usize,
-    /// Of the pieces finished so far, from 0 to 1.
+    /// Of the whole count, from 0 to 1.
     pub part: f64,
     pub lost: bool,
 }
@@ -86,13 +88,12 @@ pub struct Finished {
 impl Counting {
     fn shown(&self) -> CountShown {
         let shares = self.run.shares();
-        let all: usize = shares.values().sum();
         let share = |(id, name): (&String, &String)| {
             let pieces = shares.get(id.as_str()).copied().unwrap_or(0);
             Share {
                 name: name.clone(),
                 pieces,
-                part: pieces as f64 / all.max(1) as f64,
+                part: pieces as f64 / self.run.pieces().max(1) as f64,
                 lost: self.lost.contains(id),
             }
         };
@@ -122,7 +123,7 @@ impl Boxes {
             counts.now = Some(Counting {
                 number: counts.number,
                 limit,
-                run: Run::new(limit, limit / PIECES),
+                run: Run::new(limit, (limit / PIECES).max(SMALLEST_PIECE)),
                 boxes: BTreeMap::new(),
                 only_this,
                 at_work: BTreeSet::new(),

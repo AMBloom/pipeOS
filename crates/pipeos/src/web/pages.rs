@@ -394,7 +394,7 @@ impl Web {
         for account in &accounts.people {
             let name = esc(&account.name);
             let remove = format!(
-                r#"<form method="post" action="/users/remove"><input type="hidden" name="name" value="{name}"><button class="btn" aria-label="Remove {name}">Remove</button></form>"#
+                r#"<form method="post" action="/users/remove" data-sure="Remove {name}?" data-lost="They are signed out at once and cannot sign in again."><input type="hidden" name="name" value="{name}"><button class="btn" aria-label="Remove {name}">Remove</button></form>"#
             );
             people += &row(&icon("person", ""), &account.name, role_name(account.role), &remove);
             names += &format!("<option>{name}</option>");
