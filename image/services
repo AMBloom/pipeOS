@@ -14,3 +14,7 @@ default pipeos-net
 default pipeos-name
 default pipeos-clock
 default pipeos-look
+
+# the installer's own runlevel, started in place of default on its stick
+installer pipeosd
+installer pipeos-installer

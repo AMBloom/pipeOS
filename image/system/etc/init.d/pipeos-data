@@ -17,6 +17,13 @@ say() { echo "pipeos-data: $*" > /dev/console; }
 
 start() {
 	ebegin "Mounting the data volume"
+	# the installer's stick has no data volume, and nothing on it is kept
+	if grep -qw softlevel=installer /proc/cmdline; then
+		mkdir -p /data
+		mount -t tmpfs -o nodev,nosuid,mode=0755,size=64m data /data
+		eend $?
+		return
+	fi
 	disk=''
 	# shellcheck disable=SC2013  # the command line is words
 	for word in $(cat /proc/cmdline); do

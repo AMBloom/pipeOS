@@ -19,7 +19,7 @@
 //! LIST]`: writes the version list that follows LIST, or the first one.
 //! Used by `scripts/next-version-list`, which checks and signs.
 //!
-//! PURPOSE is `image`, `version-list` or `add-on`.
+//! PURPOSE is `image`, `version-list`, `add-on` or `installer`.
 
 use std::fs::{self, File};
 use std::io::Write as _;
@@ -89,10 +89,10 @@ fn next_list(out: &Path, change: &[&str], from: Option<&Path>) -> Result<(), Str
 }
 
 fn purpose_named(name: &str) -> Result<Purpose, String> {
-    [Purpose::Image, Purpose::VersionList, Purpose::AddOn]
+    [Purpose::Image, Purpose::VersionList, Purpose::AddOn, Purpose::Installer]
         .into_iter()
         .find(|purpose| purpose.name() == name)
-        .ok_or_else(|| format!("'{name}' is not a purpose (image, version-list or add-on)"))
+        .ok_or_else(|| format!("'{name}' is not a purpose (image, version-list, add-on or installer)"))
 }
 
 /// The name of the signature file beside `file`.

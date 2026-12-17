@@ -214,8 +214,8 @@ A signed file `F` has a signature file `F.sig` beside it: one line of JSON.
 ```
 
 - `format` is this format's number, 1.
-- `purpose` says what kind of file was signed: `image`, `version-list` or
-  `add-on`. A signature made for one kind does not pass for another.
+- `purpose` says what kind of file was signed: `image`, `version-list`,
+  `add-on` or `installer`. A signature made for one kind does not pass for another.
 - `size` and `sha512` are the signed file's length in bytes and its SHA-512,
   in hexadecimal. The length is what lets a slot hold the image with its
   signature file straight after it (`docs/boot-and-update.md` section 4):
@@ -289,8 +289,12 @@ no root, and uses only tools the build locked
   of noise; a box updated from a file, which is on the new slot after; and
   a box updated to a version made to panic, which ends on the old slot by
   itself.
-- The stick is not a release file. The installer (#426) writes sticks, and
-  will share this layout.
+- The stick is not a release file. The bootable installer is (#426):
+  `scripts/sign-release` makes `pipeos-installer-VERSION.img` from the signed
+  image, with `make-stick --installer`, and signs it with the purpose
+  `installer`. No box takes that one; the signature and the SHA-256 in the
+  release's notes are for whoever downloads it. The same image and signature
+  file give the same installer.
 
 ## The version list
 

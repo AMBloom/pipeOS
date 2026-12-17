@@ -12,13 +12,18 @@
 # signatures against those. If either fails there is no signature file, and
 # so nothing to publish: an image that carries other keys (a trial's, or
 # after a mistake with the secrets) is never released.
+#
+# Last it makes the bootable installer from the signed image,
+# pipeos-installer-<version>.img (scripts/make-stick --installer), and signs
+# that too, for whoever wants to check what they downloaded.
 set -eu
 [ $# -eq 1 ] || { echo "usage: scripts/sign-release OUT" >&2; exit 2; }
 out=$1
 image=$out/pipeos-$(cat "$out/VERSION").squashfs
+installer=$out/pipeos-installer-$(cat "$out/VERSION").img
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
-no() { rm -f "$image.sig"; echo "sign-release: refused: $*" >&2; exit 1; }
+no() { rm -f "$image.sig" "$installer" "$installer.sig"; echo "sign-release: refused: $*" >&2; exit 1; }
 [ -s "$image" ] || no "there is no image $image"
 
 "$out/pipeos-sign" sign image "$image" || no "the image was not signed"
@@ -29,4 +34,7 @@ for p in "$out"/tool-packages/*.apk; do tar -xzf "$p" -C "$t/tools" 2>/dev/null;
     -q -n -d "$t/image" "$image" etc/pipeos/release-keys >/dev/null 2>&1 || true
 "$out/pipeos-sign" check image "$image" "$t/image/etc/pipeos/release-keys" \
     || no "the image does not carry the keys it was signed with"
+"$(dirname "$0")/make-stick" --installer "$image" "$installer" >/dev/null || no "the installer was not made"
+"$out/pipeos-sign" sign installer "$installer" || no "the installer was not signed"
+"$out/pipeos-sign" check installer "$installer" "$t/image/etc/pipeos/release-keys" || no "the installer's signature does not check"
 echo "sign-release: $(basename "$image") signed, and checked against the keys in it"

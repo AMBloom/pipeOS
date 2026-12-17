@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: Cargo.toml Cargo.lock vendor/ rust-toolchain.toml .cargo/ image/ scripts/build-trial scripts/build-release scripts/assemble-image scripts/make-boot-partition scripts/fetch-packages scripts/c-compiler scripts/as-root scripts/sign-release .gitignore LICENSE NOTICE
+# inputs: Cargo.toml Cargo.lock vendor/ rust-toolchain.toml .cargo/ image/ scripts/build-trial scripts/build-release scripts/assemble-image scripts/make-boot-partition scripts/fetch-packages scripts/c-compiler scripts/as-root scripts/make-stick scripts/sign-release .gitignore LICENSE NOTICE
 # (Not crates/: a change to the programs alone is not run through this
 # check until it is merged, when every check runs. scripts/ci.sh.)
 #
@@ -136,7 +136,7 @@ sign() { PIPEOS_RELEASE_KEY_ED25519=$1 PIPEOS_RELEASE_KEY_ML_DSA_87=$2 scripts/s
 ed=$(cat image/trial-keys/ed25519.seed); ml=$(cat image/trial-keys/ml-dsa-87.seed)
 if sign "$ed" "$ml" && [ -s "$img.sig" ] && ! sign "$ed" "$ed" && [ ! -e "$img.sig" ] \
     && grep -q 'rule 4: the ml-dsa-87 signature' "$t/sign.log"; then r=ok; else r=no; cat "$t/sign.log"; fi
-rm -f "$img.sig"
+rm -f "$img.sig" "$a"/pipeos-installer-*
 row "it carries both release keys: signed with their secrets it checks against them, and with another secret it does not" "$r"
 rm -rf "$t/signed.img" "$t/signed.img.sig" "$t/k"
 

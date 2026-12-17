@@ -81,6 +81,7 @@ for key in ed25519 ml-dsa-87; do
         || no "image/system/etc/pipeos/release-keys/$key is not there: the image must carry both release keys (scripts/make-release-keys)"
 done
 # the services that start, image/services: a link in the runlevel's directory
+install -d -m 0755 -o 0 -g 0 "$root/etc/runlevels/installer"
 grep -v '^[[:space:]]*#' "$source/image/services" | grep -v '^[[:space:]]*$' | while read -r runlevel service; do
     [ -d "$root/etc/runlevels/$runlevel" ] || { echo "assemble-image: image/services: there is no runlevel $runlevel" >&2; exit 1; }
     [ -x "$root/etc/init.d/$service" ] || { echo "assemble-image: image/services: there is no service $service" >&2; exit 1; }
