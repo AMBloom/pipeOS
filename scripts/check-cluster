@@ -184,8 +184,10 @@ same_authority() { for number in $rest; do [ "$(authority "$number")" = "$(autho
 within 20 same_lists $rest && within 20 same_authority && [ "$(authority 1)" != "$(authority "$fourth")" ] && r=ok || r=no
 switch_on "$fourth"
 alone() { [ "$(list "$fourth" | grep -o '"place"' | wc -l)" = 1 ]; }
-within 30 alone && within 20 page_has 1 /cluster 'type="checkbox"' 1 || { r=no; list "$fourth"; }
-row "a box is taken out: the rest have a new authority, and it is by itself again when it is back" "$r"
+# its Owner was a copy, and stays: the box is not open to whoever comes first
+within 30 alone && [ "$(get "$fourth" /sign-in -X POST -d 'name=Sam&password=four+ordinary+words')" = 303 ] \
+    && [ "$(get "$fourth" /users)" = 200 ] && ! grep -q 'Copied here' "$t/page" || { r=no; list "$fourth"; }
+row "a box is taken out: the rest have a new authority, and it is by itself again when it is back, with its Owner" "$r"
 
 echo "$((n))/$n rows run"
 exit "$fail"

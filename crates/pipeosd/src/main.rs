@@ -475,7 +475,7 @@ fn about_accounts(request: &Request, settings: &Settings) -> Result<Response, St
         | Request::DropAccount { from: other, name } => {
             // not while that box is being removed
             let _one = membership::one_at_a_time();
-            if !membership::Cluster::of(state::State::at(&settings.state_dir)).has(other)? {
+            if !membership::Cluster::of(state::State::at(&settings.state_dir)).has_other(other)? {
                 return Err("that box is not in the cluster".into());
             }
             match request {
@@ -485,11 +485,11 @@ fn about_accounts(request: &Request, settings: &Settings) -> Result<Response, St
                 }
                 Request::TakeAccount { account, .. } => {
                     accounts.take(other, account)?;
-                    eprintln!("pipeosd: the account of {name} was copied here from the box {other}");
+                    eprintln!("pipeosd: the account of {name:?} was copied here from the box {other}");
                 }
                 _ => {
                     accounts.drop_copied(name)?;
-                    eprintln!("pipeosd: the copied account of {name} was taken away by the box {other}");
+                    eprintln!("pipeosd: a copied account was taken away by the box {other}");
                 }
             }
         }

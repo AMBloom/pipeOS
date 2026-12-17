@@ -203,9 +203,18 @@ recovery code until an Owner there makes one.
 
 Not built: choosing which boxes, saying on the sign-in page which box
 somebody was on, copying again by itself after a password changes, and the
-list of what a removed box still holds. A box that hears that it was
-removed forgets the accounts that were copied to it; one that was lost or
-stolen does not hear, which is why a password that was on it is changed.
+list of what a removed box still holds.
+
+When a box is removed, the others forget the accounts that were copied from
+it, and it forgets those that were copied to it. An Owner stays where there
+would be none otherwise, as that box's own: a box with jobs and files on it
+is never open to whoever comes first. Such a box is in use, so it joins
+again by the short code (section 5), which is not built. A box that was
+lost or stolen does not hear that it was removed, which is why a password
+that was on it is changed.
+
+For the moment of a copy the dashboard holds the password as it is kept.
+That is the one time it does (`docs/core.md` section 8).
 
 ## 9. Versions and updates (#432)
 
