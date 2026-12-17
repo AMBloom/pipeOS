@@ -85,6 +85,15 @@ impl Web {
             ("POST", "/cluster/remove", Some(who)) => {
                 Ok(self.cluster_changed(who, self.boxes.remove(asked.typed("id"))))
             }
+            ("POST", "/cluster/count", Some(who)) => {
+                let limit = asked.typed("below").parse().unwrap_or(0);
+                let begun = self.boxes.begin_count(limit, asked.typed("on") == "this");
+                Ok(self.cluster_changed(who, begun))
+            }
+            ("POST", "/cluster/count/stop", Some(who)) => {
+                self.boxes.stop_count();
+                Ok(self.cluster_changed(who, Ok(())))
+            }
             ("GET", "/me", Some(who)) => Ok(self.me(who, "")),
             ("POST", "/me/password", Some(who)) => Ok(self.my_password(who, asked)),
             ("POST", "/sign-out", Some(_)) => {
@@ -385,7 +394,7 @@ impl Web {
         for account in &accounts.people {
             let name = esc(&account.name);
             let remove = format!(
-                r#"<form method="post" action="/users/remove"><input type="hidden" name="name" value="{name}"><button class="btn" aria-label="Remove {name}">Remove</button></form>"#
+                r#"<form method="post" action="/users/remove" data-sure="Remove {name}?" data-lost="They are signed out at once and cannot sign in again."><input type="hidden" name="name" value="{name}"><button class="btn" aria-label="Remove {name}">Remove</button></form>"#
             );
             people += &row(&icon("person", ""), &account.name, role_name(account.role), &remove);
             names += &format!("<option>{name}</option>");

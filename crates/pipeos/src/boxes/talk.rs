@@ -6,6 +6,7 @@
 use std::io::{self, Read, Write};
 use std::time::Instant;
 
+use super::sieve::Piece;
 use cluster::{Members, Said};
 use crypto::tls::{KnownBy, Link};
 use crypto::{password, sha256};
@@ -24,6 +25,9 @@ pub enum Ask {
     Here(Here),
     /// The authority for `pipeos.local`. From a member.
     Authority {},
+    /// Count the primes in this piece, and say how many there are. From a
+    /// member.
+    Count(Piece),
     /// Let us work out six digits: this is the digest of my number. To a box
     /// that waits.
     Compare { commitment: String },
@@ -43,6 +47,13 @@ pub enum Ask {
 pub enum Told {
     Here(Here),
     Authority(SharedAuthority),
+    /// Not finished yet, said every second.
+    StillCounting {},
+    Counted {
+        primes: u64,
+    },
+    /// It counts something else now.
+    Busy {},
     /// My own number, said before I know yours; and what I am.
     Number {
         number: String,

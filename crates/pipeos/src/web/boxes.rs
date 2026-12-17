@@ -1,13 +1,15 @@
 //! The pages about other boxes: the ones that wait to be accepted, and the
 //! ones in this box's cluster (`docs/cluster.md`).
 
+use std::time::Duration;
+
 use door::Account;
 
 use super::Web;
 use super::html::{alone, esc, group, icon, is_owner, problem, row};
 use super::http::{Answer, Asked};
 use super::pages::{hero, small_form};
-use crate::boxes::Shown;
+use crate::boxes::{LIMITS, Shown, published};
 
 impl Web {
     /// The boxes, as they are this moment. The page asks for it again every
@@ -24,6 +26,10 @@ impl Web {
         if self.boxes.in_a_cluster() {
             let rows: String = self.boxes.members().iter().map(member).collect();
             now += &group("Boxes", &rows, "Each keeps its own people, jobs and files.");
+            now += &self.count();
+            if is_owner(who) {
+                now += &self.count_form();
+            }
         }
         if is_owner(who) {
             now += &self.waiting();
@@ -61,6 +67,98 @@ impl Web {
         )
     }
 
+    /// The count of primes that runs, or ran last.
+    fn count(&self) -> String {
+        let (now, before) = self.boxes.count_now();
+        let Some(now) = now else {
+            return String::new();
+        };
+        let second = match now.total {
+            None => format!(
+                "{} percent, {} seconds",
+                (now.progress * 100.0).floor(),
+                now.took.as_secs()
+            ),
+            Some(total) if published(now.limit) == Some(total) => {
+                format!("Right: it is the published number. It took {}", seconds(now.took))
+            }
+            Some(_) => "Wrong: it is not the published number".into(),
+        };
+        let first = match now.total {
+            None => format!("Counting the primes below {}", words(now.limit)),
+            Some(total) => format!("{} primes below {}", spaced(total), words(now.limit)),
+        };
+        let picture = match now.total {
+            None => icon("boxes", ""),
+            Some(total) if published(now.limit) == Some(total) => icon("yes", "ok"),
+            Some(_) => icon("no", "bad"),
+        };
+        let mut rows = row(&picture, &first, &second, "");
+        for share in &now.shares {
+            let lost = if share.lost { ", stopped answering" } else { "" };
+            rows += &format!(
+                r#"<li class="row"><span class="text"><b>{name}</b><small>{pieces} pieces, {part:.0} percent{lost}</small><progress max="100" value="{part:.0}" aria-label="{name}"></progress></span></li>"#,
+                name = esc(&share.name),
+                pieces = share.pieces,
+                part = share.part * 100.0,
+            );
+        }
+        let mut shown = group(
+            "Counting together",
+            &rows,
+            "Each box takes the next piece when it has finished one.",
+        );
+        // two to compare, or it says what is above again
+        if before.len() > 1 {
+            let rows: String = before
+                .iter()
+                .map(|one| {
+                    let boxes = if one.boxes == 1 {
+                        "1 box".into()
+                    } else {
+                        format!("{} boxes", one.boxes)
+                    };
+                    let right = if one.right { "right" } else { "wrong" };
+                    row(
+                        "",
+                        &format!("{boxes}: {}", seconds(one.took)),
+                        &format!("Below {}, {right}", words(one.limit)),
+                        "",
+                    )
+                })
+                .collect();
+            shown += &group("The last counts", &rows, "");
+        }
+        shown
+    }
+
+    /// The button that starts a count, or stops it.
+    fn count_form(&self) -> String {
+        if self.boxes.count_now().0.is_some_and(|now| now.running) {
+            return r#"<form method="post" action="/cluster/count/stop" class="form"><div class="go"><button class="btn">Stop the count</button></div></form>"#.into();
+        }
+        let limits: String = LIMITS
+            .iter()
+            .enumerate()
+            .map(|(n, limit)| {
+                let chosen = if n == 1 { " selected" } else { "" };
+                format!(r#"<option value="{limit}"{chosen}>{}</option>"#, words(*limit))
+            })
+            .collect();
+        let rows = format!(
+            r#"<li><label class="entry"><span>Count the primes below</span><select name="below">{limits}</select></label></li><li><label class="entry"><span>On</span><select name="on"><option value="all">Every box</option><option value="this">This box alone</option></select></label></li>"#
+        );
+        small_form(
+            "/cluster/count",
+            &group(
+                "Hello, cluster",
+                &rows,
+                "One sum for all the boxes, to see that they work together. The answer is known, so it can be checked.",
+            ),
+            "Count",
+        )
+    }
+
     pub(super) fn cluster(&self, who: &Account, why: &str) -> Answer {
         let mut body = problem(why) + &self.live(who);
         let others: Vec<Shown> = self.boxes.members().into_iter().filter(|one| !one.is_this).collect();
@@ -90,6 +188,10 @@ impl Web {
                     "It keeps its own data. Every phone and computer that trusted pipeos.local is asked to trust it again.",
                 ),
                 "Take it out",
+            )
+            .replace(
+                "<form ",
+                r#"<form data-sure="Take this box out of the cluster?" data-lost="To have it back, it has to be accepted again." "#,
             );
         }
         if !self.boxes.in_a_cluster() && !is_owner(who) {
@@ -192,6 +294,33 @@ fn member(one: &Shown) -> String {
         String::new()
     };
     row(&picture, &one.name, &second.join(", "), &end)
+}
+
+fn seconds(took: Duration) -> String {
+    format!("{:.1} seconds", took.as_secs_f64())
+}
+
+/// A limit in words, as the choice and the result have it.
+fn words(limit: u64) -> String {
+    match limit {
+        10_000_000_000 => "ten billion".into(),
+        100_000_000_000 => "a hundred billion".into(),
+        1_000_000_000_000 => "a thousand billion".into(),
+        other => spaced(other),
+    }
+}
+
+/// A number with a comma between thousands.
+fn spaced(number: u64) -> String {
+    let digits = number.to_string();
+    let mut spaced = String::new();
+    for (at, digit) in digits.char_indices() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            spaced.push(',');
+        }
+        spaced.push(digit);
+    }
+    spaced
 }
 
 fn six(digits: u32) -> String {
