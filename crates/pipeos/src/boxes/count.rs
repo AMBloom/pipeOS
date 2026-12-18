@@ -35,6 +35,13 @@ pub const VERSION: u32 = 0;
 pub const STANDARD: u64 = 100_000_000_000;
 pub const SHORT: u64 = 10_000_000_000;
 
+/// How long a box that failed at a piece is not given another, and after
+/// how many times it gets none for the rest of the run: a box that cannot
+/// do it (another version, say) would else be asked without end, and could
+/// keep taking the last piece from those that can.
+const REST: Duration = Duration::from_secs(10);
+const FAILS: u32 = 3;
+
 /// The largest number, and the largest piece, a box sieves for another.
 const LARGEST: u64 = 1_000_000_000_000;
 const LARGEST_PIECE: u64 = 1 << 33;
@@ -85,6 +92,9 @@ pub struct Counting {
     /// The boxes that have a piece now.
     at_work: BTreeSet<String>,
     lost: BTreeSet<String>,
+    /// When a box last failed at a piece, and how often in this run: it is
+    /// left alone for a while after each, and for good after [`FAILS`].
+    failed: BTreeMap<String, (Instant, u32)>,
     /// From the first piece given out.
     began: Option<Instant>,
     /// Whether this box had other work when it began.
@@ -169,6 +179,7 @@ impl Counting {
             alone,
             at_work: BTreeSet::new(),
             lost: BTreeSet::new(),
+            failed: BTreeMap::new(),
             began: None,
             busy: has_other_work(),
         }
@@ -263,7 +274,11 @@ impl Boxes {
                 let Some(now) = counts.now.as_mut() else {
                     return;
                 };
-                if now.alone.is_none() && id != self.id || !now.at_work.insert(id.clone()) {
+                let rests = |&(at, times): &(Instant, u32)| times >= FAILS || at.elapsed() < REST;
+                if now.alone.is_none() && id != self.id
+                    || now.failed.get(&id).is_some_and(rests)
+                    || !now.at_work.insert(id.clone())
+                {
                     continue;
                 }
                 now.boxes.insert(id.clone(), name);
@@ -278,6 +293,8 @@ impl Boxes {
                         now.at_work.remove(&id);
                         if done.is_err() {
                             now.run.lost(&id);
+                            let failed = now.failed.entry(id.clone()).or_insert((Instant::now(), 0));
+                            *failed = (Instant::now(), failed.1 + 1);
                             now.lost.insert(id);
                         }
                     }

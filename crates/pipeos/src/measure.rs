@@ -60,14 +60,14 @@ pub fn serve(boxes: Arc<Boxes>, door: &Path) {
                 asking.fetch_sub(1, Ordering::SeqCst);
                 continue;
             }
-            let (boxes, asking) = (boxes.clone(), asking.clone());
+            let (boxes, place) = (boxes.clone(), asking.clone());
             let one = move || {
                 // whoever asked may have gone: the measurement goes on
                 let _ = answer(&boxes, stream);
-                asking.fetch_sub(1, Ordering::SeqCst);
+                place.fetch_sub(1, Ordering::SeqCst);
             };
             if thread::Builder::new().spawn(one).is_err() {
-                // the count is taken back by nobody then, and three are left
+                asking.fetch_sub(1, Ordering::SeqCst);
                 eprintln!("pipeos: no thread for `pipeos measure`");
             }
         }
