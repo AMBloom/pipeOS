@@ -96,7 +96,7 @@ impl Web {
             }
             ("POST", "/cluster/count", Some(who)) => {
                 let limit = asked.typed("below").parse().unwrap_or(0);
-                let begun = self.boxes.begin_count(limit, asked.typed("on") == "this");
+                let begun = self.boxes.begin_count(limit).map(|_| ());
                 Ok(self.cluster_changed(who, begun))
             }
             ("POST", "/cluster/count/stop", Some(who)) => {

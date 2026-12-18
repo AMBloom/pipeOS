@@ -128,9 +128,11 @@ Read only, and only these:
 - for the file index (#220): the names and sizes of its files, never their
   contents;
 - the member list;
-- to count the primes in a piece of numbers (#549): the one thing a box does
+- to sieve a piece of numbers for primes (#549): the one thing a box does
   for another. It is built in, has a largest size, runs without root after
-  everything else on the box, and one at a time.
+  everything else on the box, and one at a time. What comes back is how
+  many primes the piece has, its first and last, and its largest gaps, and
+  the box that asked holds that against the piece before it uses it.
 
 What a person sees of this on the cluster page is limited by that person's
 role on the box the data came from. Doing anything on another box (approving
@@ -285,3 +287,40 @@ Sam, by answering questions.
    boxes; a box already in use still needs one.
 2. **Keys, not certificates, between boxes** (section 3). This replaces
    "two certificates per box" in section 13.
+
+## 15. Measuring a cluster (#549)
+
+One sum says how well a cluster shares out plain computing, and it is the
+same sum each time, so that two clusters can be held beside each other. It
+says nothing about the network between the boxes or about their storage:
+those get measurements of their own.
+
+- **The work.** Find the record gaps between the primes below a hundred
+  billion: each gap that is larger than every gap before it. The count of
+  primes comes with it.
+- **Twice.** First the box it was started on does it alone, then every box
+  that is up does it together. The second time over the first is how many
+  times faster the cluster is than one box.
+- **In pieces.** The numbers are cut into 250 pieces, and a box takes the
+  next when it has finished one. From a piece come its count, its first and
+  last prime, and its largest gaps. A box that is lost loses its piece to
+  another.
+- **Joined by one box.** Which gaps are records of the whole is known only
+  with the pieces in order, and a gap can lie across two pieces. The box it
+  was started on does that. It is the part no other box can help with, and
+  its time is given.
+- **Checked.** The count and every record gap are held against the
+  published ones (OEIS A006880, A002386, A005250). A result that is not
+  right says so; it is never only a time.
+- **After everything else.** It runs with the lowest priority, so a box
+  with other work is slower at it, and the result says when the box it was
+  started on had other work.
+
+`pipeos measure` prints the result as one line, and the Cluster page shows
+the same line. "A short try" and `pipeos measure short` do a tenth of the
+numbers, to see that it works; their times are not for comparing.
+
+The line names the version of the work. It is 0 until the limit is settled
+on the boxes pipeOS is shipped on, so that one box takes about a minute;
+results of version 0 are not compared. A change to the limit, the pieces or
+the method is a new version.

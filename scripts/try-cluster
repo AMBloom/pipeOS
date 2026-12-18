@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 """Four boxes in virtual machines, from switched off to a cluster that has
-counted primes together: the whole of the demo (#545, #548), by one command.
+found the record gaps between primes together: the whole of the demo (#545, #548), by one command.
 It is for trying by hand, and is not a check: scripts/check-cluster goes
 through the same on every pull request with no virtual machine.
 
@@ -199,10 +199,10 @@ class Box:
             return ""
 
 
-def count(box, on, below):
-    """Starts a count, and gives the page when it is over."""
-    box.page("/cluster/count", below=below, on=on)
-    return lambda: re.search(r"<b>([0-9,]+) primes below.*?(Right|Wrong).*?It took ([0-9.]+) seconds", box.page("/cluster"), re.S)
+def measure(box, below):
+    """Starts a measurement, and gives its one line when it is over."""
+    box.page("/cluster/count", below=below)
+    return lambda: re.search(r'class="result">([^<]*)<', box.page("/cluster"))
 
 
 def demo(boxes):
@@ -224,21 +224,18 @@ def demo(boxes):
     wait_for("four boxes in the cluster", 60, lambda: len(re.findall("Working", first.page("/cluster"))) == 4)
     say("one click, and the four are a cluster, all working")
 
-    results = {}
-    for on, words in (("this", "one box"), ("all", "four boxes")):
-        primes, right, took = wait_for(f"{words} count", 600, count(first, on, 10_000_000_000)).groups()
-        results[on] = float(took)
-        say(f"{words}: {primes} primes below ten billion, {right.lower()}, in {took} seconds")
-    say(f"four are {results['this'] / results['all']:.1f} times as fast as one")
+    line = wait_for("a short measurement", 600, measure(first, 10_000_000_000)).group(1)
+    say("one box, then four: " + line)
 
     last = boxes[-1]
-    over = count(first, "all", 100_000_000_000)
-    wait_for("a fifth of the next count", 600, lambda: re.search(r">[2-9][0-9] percent, ", first.page("/cluster")))
+    over = measure(first, 100_000_000_000)
+    wait_for("every box at the next one, a fifth done", 1200, lambda: (
+        page := first.page("/cluster")) and "Every box together" in page and re.search(r">[2-9][0-9] percent, ", page))
     last.pull_the_plug()
-    say(f"box {last.number} lost its power in the middle of a count")
+    say(f"box {last.number} lost its power in the middle of a measurement")
     last.switch_on()
-    primes, right, took = wait_for("the count ends all the same", 1200, over).groups()
-    say(f"the others finished it: {primes} primes below a hundred billion, {right.lower()}, in {took} seconds")
+    line = wait_for("it ends all the same", 1200, over).group(1)
+    say("the others finished it: " + line)
     wait_for("it is back", 180, lambda: len(re.findall("Working", first.page("/cluster"))) == 4)
     say("it is back in the cluster by itself")
 

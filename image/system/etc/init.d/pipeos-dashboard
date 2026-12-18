@@ -26,6 +26,8 @@ depend() {
 
 start_pre() {
 	checkpath -f -m 0640 -o pipeos:pipeos /run/pipeos/dashboard.log
+	# where `pipeos measure` asks it, for that user alone
+	checkpath -d -m 0700 -o pipeos:pipeos /run/pipeos/dashboard
 	nft add element inet pipeos tcp_open '{ 80, 443, 7473 }'
 	nft add element inet pipeos udp_open '{ 5353, 7473 }'
 }

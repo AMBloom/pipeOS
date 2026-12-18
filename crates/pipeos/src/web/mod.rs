@@ -103,7 +103,7 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 /// `secure`, and at `plain` only where to find them.
 pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<()> {
     let (secure, plain) = (TcpListener::bind(secure)?, TcpListener::bind(plain)?);
-    let door = Asks::at(door);
+    let (door_at, door) = (door, Asks::at(door));
     let web = Arc::new(Web {
         boxes: Boxes::start(door.clone())?,
         door,
@@ -117,6 +117,7 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
         sending: Arc::default(),
         sending_each: Mutex::default(),
     });
+    crate::measure::serve(web.boxes.clone(), door_at);
     let mut said = String::new();
     while let Err(why) = web.show_certificates() {
         if why != said {
