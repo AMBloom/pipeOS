@@ -205,6 +205,10 @@ Not built: choosing which boxes, saying on the sign-in page which box
 somebody was on, copying again by itself after a password changes, and the
 list of what a removed box still holds.
 
+A copy is changed and taken away only by the box that made it. Another
+member can add an account beside it, and no more: or a box that somebody
+got hold of could make itself the Owner that stays when it is removed.
+
 When a box is removed, the others forget the accounts that were copied from
 it, and it forgets those that were copied to it. An Owner stays where there
 would be none otherwise, as that box's own: a box with jobs and files on it

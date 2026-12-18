@@ -298,6 +298,11 @@ impl Accounts {
                 Ok(here) if here.from.is_none() => {
                     return Err("there is an account with that name on this box already, made here".into());
                 }
+                Ok(here) if here.from.as_deref() != Some(from) => {
+                    // or a box that somebody got hold of could make itself
+                    // the Owner that stays when it is removed
+                    return Err("that account was copied here from another box, and is changed from there".into());
+                }
                 Ok(here) => {
                     let was = here.role;
                     if was != copy.role {
@@ -331,14 +336,18 @@ impl Accounts {
         })
     }
 
-    /// Takes away an account that was copied here, but not the last Owner.
-    pub fn drop_copied(&self, name: &str) -> Result<(), String> {
+    /// Takes away an account that the box `from` copied here, but not the
+    /// last Owner.
+    pub fn drop_copied(&self, from: &str, name: &str) -> Result<(), String> {
         self.change(|saved| {
             let Ok(here) = saved.find(name) else {
                 return Ok(());
             };
             if here.from.is_none() {
                 return Err("that account was made on this box, and is removed there".into());
+            }
+            if here.from.as_deref() != Some(from) {
+                return Err("that account was copied here from another box, and is taken away from there".into());
             }
             let name = here.name.clone();
             saved.accounts.retain(|kept| kept.name != name);
@@ -616,5 +625,22 @@ mod tests {
         ];
         forget(&mut saved, |_| true);
         assert_eq!(names(&saved), ["theirs"], "nobody else could look after the box");
+    }
+
+    #[test]
+    fn only_the_box_that_copied_an_account_here_changes_it_or_takes_it_away() {
+        let accounts = unclaimed("copies");
+        let copy = |password: &str| AccountCopy {
+            name: "Sam".into(),
+            role: Role::Owner,
+            password: secret(&password::keep(password).unwrap()),
+        };
+        accounts.take("first", &copy(GOOD)).unwrap();
+        // a box somebody got hold of would be the Owner that stays
+        assert!(accounts.take("other", &copy("four words of theirs")).is_err());
+        assert!(accounts.drop_copied("other", "Sam").is_err());
+        assert!(accounts.sign_in("Sam", &secret(GOOD)).is_ok());
+        accounts.take("first", &copy("four newer words")).unwrap();
+        assert!(accounts.sign_in("Sam", &secret("four newer words")).is_ok());
     }
 }

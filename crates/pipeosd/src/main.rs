@@ -527,7 +527,7 @@ fn about_accounts(request: &Request, settings: &Settings) -> Result<Response, St
                     eprintln!("pipeosd: the account of {name:?} was copied here from the box {other}");
                 }
                 _ => {
-                    accounts.drop_copied(name)?;
+                    accounts.drop_copied(other, name)?;
                     eprintln!("pipeosd: a copied account was taken away by the box {other}");
                 }
             }
