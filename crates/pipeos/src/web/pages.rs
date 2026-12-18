@@ -139,8 +139,20 @@ impl Web {
                 self.change_users(who, accounts, set)
             }
             ("POST", "/users/remove", Some(who)) => {
-                let name = asked.typed("name").into();
-                self.change_users(who, accounts, Ok(Request::RemoveAccount { name }))
+                let name: String = asked.typed("name").into();
+                let copied = accounts
+                    .people
+                    .iter()
+                    .any(|one| one.name == name && !one.copied_to.is_empty());
+                let remove = if copied {
+                    Err("they are on other boxes too: take them off those first".into())
+                } else {
+                    Ok(Request::RemoveAccount { name })
+                };
+                self.change_users(who, accounts, remove)
+            }
+            ("POST", "/users/copy" | "/users/uncopy", Some(who)) => {
+                Ok(self.copy_user(who, accounts, asked.typed("name"), asked.path == "/users/uncopy"))
             }
             ("POST", "/users/recovery-code", Some(_)) => self.new_code(),
             _ => Ok(sorry(404, "There is no such page.")),
@@ -404,12 +416,39 @@ impl Web {
 
     fn users(&self, who: &Account, accounts: &Accounts, why: &str) -> Answer {
         let (mut people, mut names) = (String::new(), String::new());
+        let members = self.boxes.members();
+        let others = members.len() > 1;
         for account in &accounts.people {
             let name = esc(&account.name);
             let remove = format!(
                 r#"<form method="post" action="/users/remove" data-sure="Remove {name}?" data-lost="They are signed out at once and cannot sign in again."><input type="hidden" name="name" value="{name}"><button class="btn" aria-label="Remove {name}">Remove</button></form>"#
             );
-            people += &row(&icon("person", ""), &account.name, role_name(account.role), &remove);
+            let mut second = role_name(account.role).to_string();
+            let mut end = remove;
+            let box_name = |id: &String| {
+                let found = members.iter().find(|one| one.id == *id);
+                found.map_or("a box that is gone", |one| one.name.as_str())
+            };
+            if let Some(from) = &account.from {
+                second += &format!(". Copied here from {}, and changed there", box_name(from));
+            } else if others {
+                let press = |to: &str, more: &str, button: &str| {
+                    format!(
+                        r#"<form method="post" action="/users/{to}"{more}><input type="hidden" name="name" value="{name}"><button class="btn">{button}</button></form>"#
+                    )
+                };
+                if account.copied_to.is_empty() {
+                    end = press("copy", "", "Copy to every box") + &end;
+                } else {
+                    let on: Vec<&str> = account.copied_to.iter().map(box_name).collect();
+                    second += &format!(". Also on {}", on.join(", "));
+                    let sure = format!(
+                        r#" data-sure="Take {name} off the other boxes?" data-lost="They can still sign in on this one.""#
+                    );
+                    end = press("copy", "", "Copy again") + &press("uncopy", &sure, "Take off the others") + &end;
+                }
+            }
+            people += &row(&icon("person", ""), &account.name, &second, &end);
             names += &format!("<option>{name}</option>");
         }
         let roles = r#"<li><label class="entry"><span>Role</span><select name="role"><option value="viewer">Viewer: sees how the box is</option><option value="reviewer">Reviewer: also approves results</option><option value="owner">Owner: everything</option></select></label></li>"#;
@@ -426,7 +465,15 @@ impl Web {
             code += &row(&icon("clock", ""), "The code was used", &moment(*at), "");
         }
         let body = problem(why)
-            + &group("People", &people, "Two Owners at most, and always one.")
+            + &group(
+                "People",
+                &people,
+                if others {
+                    "Two Owners at most, and always one. Someone who is copied to every box can sign in when pipeos.local moves. Copy them again after a change to their password or role."
+                } else {
+                    "Two Owners at most, and always one."
+                },
+            )
             + &small_form("/users/add", &group("Add someone", &add, PASSWORD_HINT), "Add")
             + &small_form(
                 "/users/role",
@@ -447,6 +494,26 @@ impl Web {
         match change.and_then(|request| self.ask(&request)) {
             Ok(_) => Ok(Answer::go_to("/users")),
             Err(why) => Ok(self.users(who, accounts, &why)),
+        }
+    }
+
+    /// Copies someone to every other box, or takes those copies away.
+    fn copy_user(&self, who: &Account, accounts: &Accounts, name: &str, take_away: bool) -> Answer {
+        let Some(account) = accounts.people.iter().find(|one| one.name == name) else {
+            return self.users(who, accounts, "there is no account with that name");
+        };
+        if account.from.is_some() {
+            return self.users(who, accounts, "that account is copied from the box it was made on");
+        }
+        let (to, failed) = self.boxes.copy_account(name, &account.copied_to, take_away);
+        let noted = self.ask(&Request::SetCopies { name: name.into(), to });
+        match (noted, failed.is_empty()) {
+            (Err(why), _) => self.users(who, accounts, &why),
+            (Ok(_), true) => Answer::go_to("/users"),
+            (Ok(_), false) => match self.accounts() {
+                Ok(now) => self.users(who, &now, &format!("not on every box: {}", failed.join("; "))),
+                Err(why) => not_now(&why),
+            },
         }
     }
 

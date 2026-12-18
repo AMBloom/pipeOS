@@ -42,20 +42,29 @@ pub fn keep(password: &str) -> Result<String, Failed> {
     Ok(format!("{KIND}${ROUNDS}${}${}", hex(&salt), hex(&made)))
 }
 
+/// The parts of what is kept: the rounds, the salt, and what was made.
+fn parts(kept: &str, most_rounds: u32) -> Option<(NonZeroU32, Vec<u8>, Vec<u8>)> {
+    let parts: Vec<&str> = kept.split('$').collect();
+    let [KIND, rounds, salt, made] = parts[..] else {
+        return None;
+    };
+    let rounds = rounds.parse().ok().filter(|rounds| *rounds <= most_rounds);
+    Some((rounds.and_then(NonZeroU32::new)?, unhex(salt)?, unhex(made)?))
+}
+
+/// Whether this is something that [`keep`] could have written on a box of
+/// about this version: asked of what another box sends. More rounds than a
+/// box uses would make each sign-in as slow as the sender likes.
+#[must_use]
+pub fn is_kept(kept: &str) -> bool {
+    parts(kept, ROUNDS.saturating_mul(4)).is_some_and(|(_, salt, made)| salt.len() == 16 && made.len() == 64)
+}
+
 /// Whether this is the password that `kept` was made from. Something that
 /// [`keep`] did not write is nobody's password.
 #[must_use]
 pub fn matches(kept: &str, password: &str) -> bool {
-    let parts: Vec<&str> = kept.split('$').collect();
-    let [KIND, rounds, salt, made] = parts[..] else {
-        return false;
-    };
-    let rounds = rounds
-        .parse()
-        .ok()
-        .filter(|rounds| *rounds <= MOST_ROUNDS)
-        .and_then(NonZeroU32::new);
-    let (Some(rounds), Some(salt), Some(made)) = (rounds, unhex(salt), unhex(made)) else {
+    let Some((rounds, salt, made)) = parts(kept, MOST_ROUNDS) else {
         return false;
     };
     made.len() == 64 && pbkdf2::verify(pbkdf2::PBKDF2_HMAC_SHA512, rounds, &salt, password.as_bytes(), &made).is_ok()

@@ -86,6 +86,26 @@ pub struct Account {
     /// Another number after each change to the account, so that whoever signed
     /// in before the change is not taken for signed in after it.
     pub change: u64,
+    /// The id of the box it was copied from, if it was not made here.
+    #[serde(default)]
+    pub from: Option<String>,
+    /// The ids of the boxes it was copied to from here.
+    #[serde(default)]
+    pub copied_to: Vec<String>,
+}
+
+/// An account on its way to another box of the cluster, when an Owner copies
+/// it (`docs/cluster.md` section 8). The password is as it is kept: not the
+/// one that is typed, and enough to guess at it without being counted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountCopy {
+    /// The person's name.
+    pub name: String,
+    /// What they may do.
+    pub role: Role,
+    /// Their password, as it is kept.
+    pub password: Secret,
 }
 
 /// A certificate for one name, and its key.
@@ -311,6 +331,35 @@ pub enum Request {
         /// Whose.
         name: String,
     },
+    /// An account as another member is to have it, for an Owner who copies
+    /// it there.
+    CopyOfAccount {
+        /// Whose.
+        name: String,
+        /// The id of the box it is for, which has to be a member.
+        to: String,
+    },
+    /// Write down which boxes an account was copied to from here.
+    SetCopies {
+        /// Whose.
+        name: String,
+        /// The ids of the boxes.
+        to: Vec<String>,
+    },
+    /// Take an account that an Owner copied here from another member.
+    TakeAccount {
+        /// The id of the box it came from, which has to be a member.
+        from: String,
+        /// It.
+        account: AccountCopy,
+    },
+    /// Take away an account that was copied here.
+    DropAccount {
+        /// The id of the box that says so, which has to be a member.
+        from: String,
+        /// Whose.
+        name: String,
+    },
     /// Run a job now, as its own user, and wait for it: at most
     /// [`JOB_LIMIT`].
     RunJob {
@@ -479,6 +528,11 @@ pub enum Response {
     RecoveryCode {
         /// The code.
         code: Secret,
+    },
+    /// The answer to [`Request::CopyOfAccount`].
+    AccountCopy {
+        /// It.
+        account: AccountCopy,
     },
     /// The answer to [`Request::SignIn`], when the password was right.
     SignedIn {

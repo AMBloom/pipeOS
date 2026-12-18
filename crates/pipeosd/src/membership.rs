@@ -85,6 +85,7 @@ pub fn answer(request: &Request, state: State) -> Result<Response, String> {
                     return Err("remove this box from the page of another one".into());
                 }
                 members.remove(id).map_err(|e| e.to_string())?;
+                crate::accounts::Accounts::of(cluster.0.again()).forget_from(std::slice::from_ref(id))?;
                 // the box that is gone still has the old one's key. First the
                 // new one: if it fails, the box is still there to be removed
                 certificates::renew(&cluster.0)
@@ -119,10 +120,20 @@ fn merge(cluster: &Cluster, from: &str, theirs: &Members) -> Result<(), String> 
         }
         let before = mine.clone();
         mine.merge(theirs.clone(), MOST);
-        let removed = mine
-            .all()
-            .any(|(id, _)| mine.was_removed(id) && before.get(id).is_some());
-        if removed {
+        let gone: Vec<String> = mine.all().map(|(id, _)| id.to_string()).collect();
+        let gone: Vec<String> = gone
+            .into_iter()
+            .filter(|id| mine.was_removed(id) && before.get(id).is_some())
+            .collect();
+        // first what can fail and be done again, then the new authority
+        let accounts = crate::accounts::Accounts::of(cluster.0.again());
+        if mine.was_removed(me) {
+            // whoever was copied here was let in by that cluster
+            accounts.forget_copied()?;
+        } else if !gone.is_empty() {
+            accounts.forget_from(&gone)?;
+        }
+        if !gone.is_empty() {
             // every box counts on from its own, so that none is left with one
             // the removed box knows; then they settle on one of the new
             certificates::renew(&cluster.0)?;
@@ -137,6 +148,14 @@ fn merge(cluster: &Cluster, from: &str, theirs: &Members) -> Result<(), String> 
 }
 
 impl Cluster {
+    /// Whether a box is another member at this moment. Whoever asks holds
+    /// [`one_at_a_time`] for as long as the answer has to stay true.
+    pub fn has_other(&self, id: &str) -> Result<bool, String> {
+        let saved = self.change(|_, _| Ok(()))?;
+        // not this box itself: a copy is for another, and comes from another
+        Ok(saved.members.get(id).is_some() && identity(&saved)?.known_by().id() != id)
+    }
+
     /// The cluster of the box whose saved state this is.
     pub fn of(state: State) -> Self {
         Cluster(state)

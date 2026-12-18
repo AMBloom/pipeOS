@@ -10,7 +10,7 @@ use super::sieve::Piece;
 use cluster::{Members, Said};
 use crypto::tls::{KnownBy, Link};
 use crypto::{password, sha256};
-use door::SharedAuthority;
+use door::{AccountCopy, SharedAuthority};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +28,11 @@ pub enum Ask {
     /// Count the primes in this piece, and say how many there are. From a
     /// member.
     Count(Piece),
+    /// An Owner here copies this account to you. From a member.
+    TakeAccount(AccountCopy),
+    /// An Owner here takes away the account that was copied to you. From a
+    /// member.
+    DropAccount { name: String },
     /// Let us work out six digits: this is the digest of my number. To a box
     /// that waits.
     Compare { commitment: String },
@@ -62,6 +67,8 @@ pub enum Told {
     /// Both numbers are known.
     Compared {},
     Joined {},
+    /// The account was taken, or taken away.
+    Done {},
     /// Not done, and why.
     No {
         why: String,

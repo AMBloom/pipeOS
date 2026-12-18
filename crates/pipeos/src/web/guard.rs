@@ -66,6 +66,8 @@ mod tests {
     #[test]
     fn a_session_is_of_an_account_as_it_was_when_it_began() {
         let account = |name: &str, change| Account {
+            from: None,
+            copied_to: Vec::new(),
             name: name.into(),
             role: Role::Viewer,
             change,

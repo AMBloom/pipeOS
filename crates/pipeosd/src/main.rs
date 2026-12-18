@@ -423,7 +423,11 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
         | Request::AddAccount { .. }
         | Request::SetRole { .. }
         | Request::SetPassword { .. }
-        | Request::RemoveAccount { .. } => {
+        | Request::RemoveAccount { .. }
+        | Request::CopyOfAccount { .. }
+        | Request::SetCopies { .. }
+        | Request::TakeAccount { .. }
+        | Request::DropAccount { .. } => {
             about_accounts(request, settings).unwrap_or_else(|reason| Response::Refused { reason })
         }
         Request::Health {} => Response::Health {
@@ -462,6 +466,33 @@ fn about_accounts(request: &Request, settings: &Settings) -> Result<Response, St
         Request::SetRole { name, role } => accounts.set_role(name, *role)?,
         Request::SetPassword { name, password } => accounts.set_password(name, password)?,
         Request::RemoveAccount { name } => accounts.remove(name)?,
+        Request::SetCopies { name, to } => accounts.set_copies(name, to)?,
+        Request::CopyOfAccount { name, to: other }
+        | Request::TakeAccount {
+            from: other,
+            account: door::AccountCopy { name, .. },
+        }
+        | Request::DropAccount { from: other, name } => {
+            // not while that box is being removed
+            let _one = membership::one_at_a_time();
+            if !membership::Cluster::of(state::State::at(&settings.state_dir)).has_other(other)? {
+                return Err("that box is not in the cluster".into());
+            }
+            match request {
+                Request::CopyOfAccount { .. } => {
+                    let account = accounts.copy_of(name)?;
+                    return Ok(Response::AccountCopy { account });
+                }
+                Request::TakeAccount { account, .. } => {
+                    accounts.take(other, account)?;
+                    eprintln!("pipeosd: the account of {name:?} was copied here from the box {other}");
+                }
+                _ => {
+                    accounts.drop_copied(name)?;
+                    eprintln!("pipeosd: a copied account was taken away by the box {other}");
+                }
+            }
+        }
         _ => {}
     }
     let (accounts, recovered, code_kept) = accounts.list()?;
