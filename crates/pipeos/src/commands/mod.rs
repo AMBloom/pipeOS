@@ -17,7 +17,7 @@ pub fn takes(command: &str) -> usize {
     match command {
         "schedule" => 4,
         "set-job" | "dashboard" => 2,
-        "remove-job" | "name" | "update" | "run-job" | "set-clock" | "updates" | "look" | "make-stick" => 1,
+        "remove-job" | "name" | "update" | "run-job" | "set-clock" | "updates" | "look" | "make-stick" | "measure" => 1,
         _ => 0,
     }
 }
@@ -39,6 +39,14 @@ pub fn run(command: &str, socket: &Path, given: Vec<String>, yes: bool) -> Resul
                 return Err("set-clock needs a number of seconds since 1970".into());
             };
             the_box::clock(socket, &Request::SetClock { seconds })
+        }
+        "measure" => {
+            let limit = match first.as_deref() {
+                None => crate::boxes::STANDARD,
+                Some("short") => crate::boxes::SHORT,
+                Some(other) => return Err(format!("measure takes `short` or nothing, not '{other}'")),
+            };
+            Ok(crate::measure::ask(socket, limit))
         }
         "pages" => {
             crate::web::print_table();

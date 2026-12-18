@@ -7,6 +7,7 @@ mod announce;
 mod asks;
 mod install;
 mod look;
+mod measure;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -67,6 +68,12 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               where to find them. It also answers for the box's names on
               the local network, and keeps this box in its cluster. The
               box runs this by itself
+  measure     measure how well this box's cluster shares out work: the
+              record gaps between the primes below a hundred billion, on
+              this box alone and then on every box. The dashboard does
+              it. One line is printed, to hold beside another cluster's
+  measure short
+              try that out with a tenth of the numbers
   pages       every path of the dashboard, and who may ask for it
   write-out   write what is kept in memory (logs, usage, the history of
               jobs) to the stick now, and not within the hour

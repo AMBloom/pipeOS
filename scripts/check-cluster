@@ -152,26 +152,24 @@ row "the holder's cable is pulled and the name moves; put back, one box has it a
 
 get 1 /sign-in -X POST -d 'name=Sam&password=four+ordinary+words' >/dev/null
 within 20 page_has 1 /cluster 'Working\|Here' 4 || true
-# count BELOW ON: a count of primes (#549), from box 1's page
-count() { get 1 /cluster/count -X POST -d "below=$1&on=$2" >/dev/null; }
-counted() { get 1 /cluster >/dev/null; grep -q 'Right: it is the published number' "$t/page"; }
-took() { sed -n 's/.*published number. It took \([0-9.]* seconds\).*/\1/p' "$t/page"; }
-shares() { grep -o '[0-9]* pieces' "$t/page" | grep -vc '^0 '; }
-count 10000000000 this
-within 120 counted && grep -q '455,052,511 primes' "$t/page" && [ "$(shares)" = 1 ] && r=ok || r=no
-one=$(took)
-count 10000000000 all
-within 120 counted && grep -q '455,052,511 primes' "$t/page" && [ "$(shares)" = 4 ] || { r=no; grep -o '[0-9]* pieces' "$t/page"; }
-row "one box counts the primes below ten billion, and four do it together, and both are right ($one, $(took))" "$r"
+# the measurement (#549): the record gaps between primes, by box 1 alone and
+# then by every box. From the command line first, then from the page
+measured() { get 1 /cluster >/dev/null; grep -q 'Right: it is what is published' "$t/page"; }
+shares() { grep -o '[0-9][0-9]* pieces' "$t/page" | grep -vc '^0 '; }
+line=$("$bin/pipeos" --socket "$t/box1/door.sock" measure short 2>"$t/measure.log") && r=ok || r=no
+echo "$line" | grep -q '^pipeOS record gaps, version [0-9]*: below 10^10, 4 boxes, alone .* right' || r=no
+measured && grep -q '455,052,511 primes and 35 record gaps below ten billion, the largest 354 after 4,302,407,359' "$t/page" \
+    && [ "$(shares)" = 4 ] || { r=no; echo "$line"; tail -n 3 "$t/measure.log"; }
+row "pipeos measure: one box and then four find the record gaps between the primes below ten billion, and they are the published ones ($(echo "$line" | sed -n 's/.*\(alone .* faster\).*/\1/p'))" "$r"
 
-count 100000000000 all
-halfway() { get 1 /cluster >/dev/null; grep -Eq '>(2[0-9]|3[0-9]|4[0-9]) percent, ' "$t/page"; }
-within 120 halfway && r=ok || r=no
+get 1 /cluster/count -X POST -d below=100000000000 >/dev/null
+halfway() { get 1 /cluster >/dev/null; grep -q 'Every box together' "$t/page" && grep -Eq '>(2[0-9]|3[0-9]|4[0-9]) percent, ' "$t/page"; }
+within 240 halfway && r=ok || r=no
 nice=$(ps -eLo ni,pcpu,comm | awk '$3 == "pipeos" && $2 > 5 { print $1 }' | sort -u)
 [ "$nice" = 19 ] || { r=no; echo "priorities: $nice"; }
 switch_off "$fourth"
-within 240 counted && grep -q '4,118,054,813 primes' "$t/page" && grep -q 'stopped answering' "$t/page" || { r=no; get 1 /cluster; }
-row "a box is switched off in the middle of a count, which is still right, and counts after everything else ($(took))" "$r"
+within 240 measured && grep -q '4,118,054,813 primes and 40 record gaps' "$t/page" && grep -q 'stopped answering' "$t/page" || { r=no; get 1 /cluster; }
+row "a box is switched off in the middle of a measurement, which is still right, and goes after everything else" "$r"
 within 40 page_has 1 / 'is not answering' 1 && get 1 /cluster >/dev/null && grep -q 'Not answering' "$t/page" && r=ok || r=no
 row "a box that stops answering is shown so, and stays in the list" "$r"
 

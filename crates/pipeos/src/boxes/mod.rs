@@ -27,9 +27,8 @@ use door::{Request, Response, Verdict};
 use crate::announce;
 use crate::asks::{Asks, NOT_AN_ANSWER};
 use around::{Around, Word};
-pub use count::LIMITS;
+pub use count::{Measured, SHORT, STANDARD, Share};
 pub use limit::Limit;
-pub use sieve::published;
 use talk::{Ask, Here, Talk, Told};
 
 /// Where boxes speak to each other, TCP and UDP.
@@ -167,7 +166,7 @@ pub struct Boxes {
 struct Counts {
     number: u64,
     now: Option<count::Counting>,
-    before: Vec<count::Finished>,
+    before: Vec<count::Measured>,
 }
 
 impl Boxes {
@@ -509,7 +508,7 @@ impl Boxes {
         state.compares.retain(|(_, when)| when.elapsed() < DIGITS_LAST);
     }
 
-    fn on_a_thread(self: &Arc<Self>, work: impl FnOnce(&Boxes) -> Result<(), String> + Send + 'static) -> bool {
+    fn on_a_thread(self: &Arc<Self>, work: impl FnOnce(&Arc<Boxes>) -> Result<(), String> + Send + 'static) -> bool {
         let boxes = self.clone();
         // a box that does not answer is no news: it is shown as such
         thread::Builder::new().spawn(move || work(&boxes)).is_ok()

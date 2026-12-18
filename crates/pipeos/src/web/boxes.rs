@@ -9,7 +9,7 @@ use super::Web;
 use super::html::{alone, esc, group, icon, is_owner, problem, row};
 use super::http::{Answer, Asked};
 use super::pages::{hero, small_form, verdict};
-use crate::boxes::{LIMITS, Shown, published};
+use crate::boxes::{Measured, SHORT, STANDARD, Share, Shown};
 
 impl Web {
     /// The boxes, as they are this moment. The page asks for it again every
@@ -67,95 +67,44 @@ impl Web {
         )
     }
 
-    /// The count of primes that runs, or ran last.
+    /// The measurement that runs, or the last result.
     fn count(&self) -> String {
         let (now, before) = self.boxes.count_now();
-        let Some(now) = now else {
-            return String::new();
-        };
-        let second = match now.total {
-            None => format!(
+        if let Some(now) = now {
+            let what = if now.together {
+                "Every box together"
+            } else {
+                "This box alone, to have a time to compare with"
+            };
+            let second = format!(
                 "{} percent, {} seconds",
                 (now.progress * 100.0).floor(),
                 now.took.as_secs()
-            ),
-            Some(total) if published(now.limit) == Some(total) => {
-                format!("Right: it is the published number. It took {}", seconds(now.took))
-            }
-            Some(_) => "Wrong: it is not the published number".into(),
-        };
-        let first = match now.total {
-            None => format!("Counting the primes below {}", words(now.limit)),
-            Some(total) => format!("{} primes below {}", spaced(total), words(now.limit)),
-        };
-        let picture = match now.total {
-            None => icon("boxes", ""),
-            Some(total) if published(now.limit) == Some(total) => icon("yes", "ok"),
-            Some(_) => icon("no", "bad"),
-        };
-        let mut rows = row(&picture, &first, &second, "");
-        for share in &now.shares {
-            let lost = if share.lost { ", stopped answering" } else { "" };
-            rows += &format!(
-                r#"<li class="row"><span class="text"><b>{name}</b><small>{pieces} pieces, {part:.0} percent{lost}</small><progress max="100" value="{part:.0}" aria-label="{name}"></progress></span></li>"#,
-                name = esc(&share.name),
-                pieces = share.pieces,
-                part = share.part * 100.0,
             );
+            let rows = row(&icon("boxes", ""), what, &second, "") + &strip(&now.shares, &now.pieces);
+            let hint = format!(
+                "The record gaps between the primes below {}. Each box takes the next piece when it has finished one.",
+                words(now.limit)
+            );
+            return group("Measuring", &rows, &hint);
         }
-        let mut shown = group(
-            "Counting together",
-            &rows,
-            "Each box takes the next piece when it has finished one.",
-        );
-        // two to compare, or it says what is above again
-        if before.len() > 1 {
-            let rows: String = before
-                .iter()
-                .map(|one| {
-                    let boxes = if one.boxes == 1 {
-                        "1 box".into()
-                    } else {
-                        format!("{} boxes", one.boxes)
-                    };
-                    let right = if one.right { "right" } else { "wrong" };
-                    row(
-                        "",
-                        &format!("{boxes}: {}", seconds(one.took)),
-                        &format!("Below {}, {right}", words(one.limit)),
-                        "",
-                    )
-                })
-                .collect();
-            shown += &group("The last counts", &rows, "");
-        }
-        shown
+        before.first().map_or_else(String::new, measured)
     }
 
-    /// The button that starts a count, or stops it.
+    /// The button that starts a measurement, or stops it.
     fn count_form(&self) -> String {
-        if self.boxes.count_now().0.is_some_and(|now| now.running) {
-            return r#"<form method="post" action="/cluster/count/stop" class="form"><div class="go"><button class="btn">Stop the count</button></div></form>"#.into();
+        if self.boxes.count_now().0.is_some() {
+            return r#"<form method="post" action="/cluster/count/stop" class="form"><div class="go"><button class="btn">Stop</button></div></form>"#.into();
         }
-        let limits: String = LIMITS
-            .iter()
-            .enumerate()
-            .map(|(n, limit)| {
-                let chosen = if n == 1 { " selected" } else { "" };
-                format!(r#"<option value="{limit}"{chosen}>{}</option>"#, words(*limit))
-            })
-            .collect();
-        let rows = format!(
-            r#"<li><label class="entry"><span>Count the primes below</span><select name="below">{limits}</select></label></li><li><label class="entry"><span>On</span><select name="on"><option value="all">Every box</option><option value="this">This box alone</option></select></label></li>"#
+        let hint = format!(
+            "The same sum each time: the record gaps between the primes below {}, on this box alone and then on \
+             every box. The answer is known, so it is checked. It says how well the boxes share out plain \
+             computing, and nothing about the network or the storage.",
+            words(STANDARD)
         );
-        small_form(
-            "/cluster/count",
-            &group(
-                "Hello, cluster",
-                &rows,
-                "One sum for all the boxes, to see that they work together. The answer is known, so it can be checked.",
-            ),
-            "Count",
+        format!(
+            r#"<form method="post" action="/cluster/count" class="form">{}<div class="go"><button class="btn" name="below" value="{STANDARD}">Measure</button> <button class="btn" name="below" value="{SHORT}">A short try</button></div></form>"#,
+            group("Measure", "", &hint)
         )
     }
 
@@ -294,6 +243,83 @@ fn member(one: &Shown) -> String {
         String::new()
     };
     row(&picture, &one.name, &second.join(", "), &end)
+}
+
+/// A result: whether it is right, the two times, and what they come to.
+fn measured(one: &Measured) -> String {
+    let largest = one.records.last().map_or_else(String::new, |gap| {
+        format!(", the largest {} after {}", gap.size, spaced(gap.after))
+    });
+    let found = format!(
+        "{} primes and {} record gaps below {}{largest}",
+        spaced(one.primes),
+        one.records.len(),
+        words(one.limit)
+    );
+    let mut rows = if one.right {
+        row(&icon("yes", "ok"), "Right: it is what is published", &found, "")
+    } else {
+        row(&icon("no", "bad"), "Wrong: it is not what is published", &found, "")
+    };
+    rows += &row("", &format!("This box alone: {}", seconds(one.alone)), "", "");
+    if one.boxes > 1 {
+        let part = 100.0 * one.joining.as_secs_f64() / one.together.as_secs_f64().max(0.001);
+        rows += &row(
+            "",
+            &format!("{} boxes together: {}", one.boxes, seconds(one.together)),
+            &format!("{:.1} times faster, of {} at most", one.faster(), one.boxes),
+            "",
+        );
+        rows += &row(
+            "",
+            &format!(
+                "Joining the pieces: {:.1} thousandths of a second",
+                one.joining.as_secs_f64() * 1000.0
+            ),
+            &format!("{part:.2} percent of the time. One box does it, however many there are"),
+            "",
+        );
+    }
+    if one.busy {
+        rows += &row(
+            &icon("no", "warn"),
+            "The box had other work",
+            "This goes after everything else, so its times say less",
+            "",
+        );
+    }
+    rows += &strip(&one.shares, &one.pieces);
+    rows += &format!(r#"<li><p class="result">{}</p></li>"#, esc(&one.line()));
+    let hint = if one.limit == STANDARD {
+        "The line at the end is the whole result, to hold beside another cluster’s."
+    } else {
+        "A short try. Its times are not for comparing."
+    };
+    group("How the boxes work together", &rows, hint)
+}
+
+/// The numbers from nothing to the limit as a strip, each piece in the
+/// colour of the box that sieved it, and under it which box has which.
+fn strip(shares: &[Share], pieces: &[Option<usize>]) -> String {
+    let piece = |(at, who): (usize, &Option<usize>)| {
+        let class = who.map_or_else(|| "none".into(), |who| format!("b{}", who % 8));
+        format!(r#"<rect class="{class}" x="{at}" width="1.05" height="1"/>"#)
+    };
+    let bars: String = pieces.iter().enumerate().map(piece).collect();
+    let name = |(at, share): (usize, &Share)| {
+        let lost = if share.lost { ", stopped answering" } else { "" };
+        format!(
+            r#"<span><svg class="dot" viewBox="0 0 1 1" aria-hidden="true"><rect class="b{}" width="1" height="1"/></svg>{}: {} pieces{lost}</span>"#,
+            at % 8,
+            esc(&share.name),
+            share.pieces
+        )
+    };
+    let names: String = shares.iter().enumerate().map(name).collect();
+    format!(
+        r#"<li><div class="strip"><svg viewBox="0 0 {} 1" preserveAspectRatio="none" role="img" aria-label="Which box sieved which piece"><rect class="none" width="100%" height="1"/>{bars}</svg><p class="quiet">{names}</p></div></li>"#,
+        pieces.len().max(1)
+    )
 }
 
 fn seconds(took: Duration) -> String {

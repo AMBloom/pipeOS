@@ -6,7 +6,7 @@
 use std::io::{self, Read, Write};
 use std::time::Instant;
 
-use super::sieve::Piece;
+use super::sieve::{Found, Piece};
 use cluster::{Members, Said};
 use crypto::tls::{KnownBy, Link};
 use crypto::{password, sha256};
@@ -25,8 +25,8 @@ pub enum Ask {
     Here(Here),
     /// The authority for `pipeos.local`. From a member.
     Authority {},
-    /// Count the primes in this piece, and say how many there are. From a
-    /// member.
+    /// Sieve this piece, and say what is in it: how many primes, the first
+    /// and the last, and the largest gaps. From a member.
     Count(Piece),
     /// An Owner here copies this account to you. From a member.
     TakeAccount(AccountCopy),
@@ -54,9 +54,8 @@ pub enum Told {
     Authority(SharedAuthority),
     /// Not finished yet, said every second.
     StillCounting {},
-    Counted {
-        primes: u64,
-    },
+    /// What a sieve of the piece found.
+    Counted(Found),
     /// It counts something else now.
     Busy {},
     /// My own number, said before I know yours; and what I am.
