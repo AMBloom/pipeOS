@@ -140,6 +140,41 @@ pub struct Job {
     pub runs: Vec<JobRun>,
 }
 
+/// One line of the file `decisions` beside the results, which `pipeosd`
+/// writes and the dashboard reads: who decided what, and when. The fields
+/// are in the order of the alphabet, as the lines have had them from the
+/// first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decision {
+    /// The account that decided.
+    pub by: String,
+    /// What they decided.
+    pub did: Decided,
+    /// The job's name.
+    pub job: String,
+    /// The run it was about; none for trusting a job.
+    pub run: Option<u64>,
+    /// In seconds since 1970.
+    pub when: u64,
+}
+
+/// What somebody decided about a run's results, or about a job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Decided {
+    /// The results may be seen.
+    #[serde(rename = "approved")]
+    Approved,
+    /// The results are thrown away.
+    #[serde(rename = "rejected")]
+    Rejected,
+    /// The job's results are published without being asked about.
+    #[serde(rename = "trusted")]
+    Trusted,
+    /// They wait for approval again.
+    #[serde(rename = "not trusted")]
+    NotTrusted,
+}
+
 /// One run of a job.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -776,6 +811,14 @@ pub fn ask_within(socket: &Path, request: &Request, wait: Duration) -> Result<Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_decision_is_written_as_the_lines_in_the_file_are() {
+        let line = r#"{"by":"Sam","did":"not trusted","job":"report","run":null,"when":86400}"#;
+        let decision: Decision = serde_json::from_str(line).unwrap();
+        assert_eq!((decision.did, decision.run), (Decided::NotTrusted, None));
+        assert_eq!(serde_json::to_string(&decision).unwrap(), line);
+    }
 
     #[test]
     fn a_request_is_one_short_line() {

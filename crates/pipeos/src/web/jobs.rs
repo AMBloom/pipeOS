@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use door::{Account, Job, Request, Response, Role, When};
+use door::{Account, Decided, Decision, Job, Request, Response, Role, When};
 
 use super::Web;
 use super::html::{esc, field, group, icon, page_link, problem, row};
@@ -455,9 +455,9 @@ fn left(side: &Path) -> Vec<Left> {
 /// Who approved it, and when.
 fn approved_by(decisions: &str, one: &Left) -> Option<(String, u64)> {
     let lines = decisions.lines().rev();
-    let mut lines = lines.filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok());
-    let line = lines.find(|line| line["job"] == one.job && line["run"] == one.run && line["did"] == "approved")?;
-    Some((line["by"].as_str()?.into(), line["when"].as_u64()?))
+    let mut lines = lines.filter_map(|line| serde_json::from_str::<Decision>(line).ok());
+    let line = lines.find(|line| line.job == one.job && line.run == Some(one.run) && line.did == Decided::Approved)?;
+    Some((line.by, line.when))
 }
 
 /// Text as it is written in an address.
