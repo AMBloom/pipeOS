@@ -245,7 +245,7 @@ def demo(boxes):
     pulled = time.monotonic()
     new = wait_for("another box answers to pipeos.local", 60, lambda: (found := who_is("pipeos")) and found != old and found)
     say(f"the box that answered to pipeos.local lost its power, and {', '.join(new)} does after {time.monotonic() - pulled:.0f} seconds")
-    return right == "Right"
+    return ", right" in line
 
 
 def carry(browser):
