@@ -15,9 +15,11 @@ mod installer;
 mod jobs;
 mod membership;
 mod offers;
+mod results;
 mod slots;
 mod state;
 mod watchdog;
+mod when;
 mod working;
 
 use std::fs;
@@ -209,7 +211,13 @@ fn serve(settings: Settings) -> io::Result<()> {
     if let Some(boot::Start::Trial(trying)) = start {
         // the door is open now, which the verdict's first check needs
         let settings = Arc::clone(&settings);
-        thread::spawn(move || decide_trial(&settings, &trying));
+        thread::spawn(move || {
+            decide_trial(&settings, &trying);
+            run_jobs_on_time(&settings);
+        });
+    } else {
+        let settings = Arc::clone(&settings);
+        thread::spawn(move || run_jobs_on_time(&settings));
     }
     {
         let settings = Arc::clone(&settings);
@@ -380,6 +388,37 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
             Ok(()) => Response::JobSaved { job: job.clone() },
             Err(reason) => Response::Refused { reason },
         },
+        Request::Jobs {} => {
+            match close_directories(settings).and_then(|()| jobs::list(&settings.data_volume, &settings.working)) {
+                Ok(jobs) => Response::Jobs {
+                    jobs,
+                    results: results::folder(&settings.data_volume).display().to_string(),
+                },
+                Err(reason) => Response::Refused { reason },
+            }
+        }
+        Request::Script { job } => match with_jobs(job, settings, |data| jobs::script(data, job)) {
+            Ok(script) => Response::Script { script },
+            Err(reason) => Response::Refused { reason },
+        },
+        Request::SetSchedule { job, .. }
+        | Request::SetTrusted { job, .. }
+        | Request::RemoveJob { job }
+        | Request::Decide { job, .. } => {
+            let done = with_jobs(job, settings, |data| match request {
+                Request::SetSchedule { when, .. } => jobs::set_schedule(data, job, when.as_ref()),
+                Request::SetTrusted { trusted, by, .. } => jobs::set_trusted(data, job, *trusted, by),
+                Request::Decide { run, approve, by, .. } => {
+                    let now = clock::look(&settings.state_dir).now;
+                    results::decide(data, job, *run, *approve, by, now)
+                }
+                _ => jobs::remove(data, job, &settings.working),
+            });
+            match done {
+                Ok(()) => Response::JobSaved { job: job.clone() },
+                Err(reason) => Response::Refused { reason },
+            }
+        }
         Request::RunJob { job } => match with_jobs(job, settings, |data| {
             jobs::run(data, job, door::JOB_LIMIT, &settings.working)
         }) {
@@ -537,6 +576,62 @@ fn with_jobs<T>(job: &str, settings: &Settings, work: impl FnOnce(&Path) -> Resu
     }
     close_directories(settings)?;
     work(&settings.data_volume)
+}
+
+/// Runs each job when its time comes, for as long as the box is on. Not by
+/// a clock that cannot be right.
+fn run_jobs_on_time(settings: &Arc<Settings>) {
+    /// How long a job that could not be started is left alone.
+    const AGAIN: Duration = Duration::from_secs(10 * 60);
+    let mut said = String::new();
+    let failed: Arc<std::sync::Mutex<std::collections::BTreeMap<String, std::time::Instant>>> = Arc::default();
+    loop {
+        thread::sleep(Duration::from_secs(5));
+        let due = health::data_volume_is_mounted(&places(settings)).and_then(|()| {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            let (due, ahead) = jobs::due(&settings.data_volume, now.map_or(0, |now| now.as_secs()))?;
+            if due.is_empty() && ahead.is_empty() {
+                return Ok(due);
+            }
+            if let Some(why) = clock::look(&settings.state_dir).wrong {
+                return Err(format!("jobs wait, because the clock is wrong: {why}"));
+            }
+            // the clock was ahead once: from now on they run by this one
+            for job in ahead {
+                jobs::begin_now(&settings.data_volume, &job)?;
+            }
+            let mut failed = failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            failed.retain(|_, at| at.elapsed() < AGAIN);
+            Ok(due.into_iter().filter(|job| !failed.contains_key(job)).collect())
+        });
+        match due {
+            Ok(due) => {
+                said.clear();
+                for job in due {
+                    let (settings, failed) = (Arc::clone(settings), Arc::clone(&failed));
+                    let run = move || match carry_out(&Request::RunJob { job: job.clone() }, &settings) {
+                        Response::JobRan { code: Some(0), .. } => {}
+                        Response::JobRan { .. } => eprintln!("pipeosd: the job {job} ran and did not work"),
+                        Response::Refused { reason } => {
+                            // it may not have started at all, and would be due again at once
+                            eprintln!("pipeosd: the job {job}: {reason}");
+                            let mut failed = failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                            failed.insert(job, std::time::Instant::now());
+                        }
+                        _ => {}
+                    };
+                    if let Err(e) = thread::Builder::new().spawn(run) {
+                        eprintln!("pipeosd: a job was not started: {e}");
+                    }
+                }
+            }
+            Err(why) if why != said => {
+                eprintln!("pipeosd: {why}");
+                said = why;
+            }
+            Err(_) => {}
+        }
+    }
 }
 
 /// Writes the working set to the stick, if the data volume is mounted.

@@ -108,6 +108,50 @@ pub struct AccountCopy {
     pub password: Secret,
 }
 
+/// When a job runs: at one time, on some days of the week.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct When {
+    /// The days, 0 for Monday to 6 for Sunday.
+    pub days: Vec<u8>,
+    /// The hour there, 0 to 23.
+    pub hour: u8,
+    /// The minute.
+    pub minute: u8,
+    /// Where: a time zone, such as `Europe/London`.
+    pub zone: String,
+}
+
+/// A job, and how it is getting on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Job {
+    /// Its name.
+    pub name: String,
+    /// When it runs by itself, if it does.
+    pub when: Option<When>,
+    /// When that is next, as clocks there will say it.
+    pub next: Option<String>,
+    /// Whether what it leaves is published with nobody looking at it.
+    pub trusted: bool,
+    /// Whether it runs at this moment.
+    pub running: bool,
+    /// Its last runs, the latest first.
+    pub runs: Vec<JobRun>,
+}
+
+/// One run of a job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobRun {
+    /// When it started, as clocks said where its schedule is.
+    pub at: String,
+    /// How long it took, in seconds.
+    pub seconds: u64,
+    /// Why it did not work, if it did not.
+    pub problem: Option<String>,
+}
+
 /// A certificate for one name, and its key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -180,6 +224,45 @@ pub enum Request {
         job: String,
         /// The script, whole, with its first line saying what runs it.
         script: String,
+    },
+    /// Every job, and where results are.
+    Jobs {},
+    /// What a job runs.
+    Script {
+        /// The job.
+        job: String,
+    },
+    /// Have a job run by itself, or no longer.
+    SetSchedule {
+        /// The job.
+        job: String,
+        /// When, or never.
+        when: Option<When>,
+    },
+    /// Have what a job leaves published with nobody looking, or no longer.
+    SetTrusted {
+        /// The job.
+        job: String,
+        /// Whether.
+        trusted: bool,
+        /// Who said so.
+        by: String,
+    },
+    /// Take a job away, with its files. What it published stays.
+    RemoveJob {
+        /// The job.
+        job: String,
+    },
+    /// Publish what a run left, or throw it away.
+    Decide {
+        /// The job.
+        job: String,
+        /// The run: when it started, in seconds since 1970.
+        run: u64,
+        /// Whether to publish it.
+        approve: bool,
+        /// Who decided.
+        by: String,
     },
     /// Write the working set, which is kept in memory, to the stick now.
     /// It is asked for when the box stops; otherwise it happens hourly.
@@ -541,7 +624,21 @@ pub enum Response {
     },
     /// The answer to [`Request::WriteOut`]: all of it is on the stick.
     WrittenOut {},
-    /// The answer to [`Request::SetJob`].
+    /// The answer to [`Request::Jobs`].
+    Jobs {
+        /// Them, by name.
+        jobs: Vec<Job>,
+        /// The folder with what they left: `held` and `published`, each with
+        /// a folder for each job, with one for each run. The dashboard reads
+        /// it itself, because a file can be larger than an answer.
+        results: String,
+    },
+    /// The answer to [`Request::Script`].
+    Script {
+        /// It.
+        script: String,
+    },
+    /// The answer to each request that changes a job, or what it left.
     JobSaved {
         /// The job.
         job: String,

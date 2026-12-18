@@ -9,6 +9,7 @@ mod boxes;
 mod guard;
 mod html;
 mod http;
+mod jobs;
 mod pages;
 mod routes;
 mod updates;
@@ -89,6 +90,9 @@ struct Web {
     /// How many passwords are being looked at.
     looking: Mutex<usize>,
     health: Mutex<Option<(Instant, Result<(), String>)>>,
+    /// Held by each result file that is on its way to a browser.
+    sending: Arc<()>,
+    sending_each: Mutex<BTreeMap<String, Arc<()>>>,
 }
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -110,6 +114,8 @@ pub fn serve(door: &Path, secure: SocketAddr, plain: SocketAddr) -> io::Result<(
         open: Mutex::default(),
         looking: Mutex::default(),
         health: Mutex::default(),
+        sending: Arc::default(),
+        sending_each: Mutex::default(),
     });
     let mut said = String::new();
     while let Err(why) = web.show_certificates() {
@@ -314,7 +320,7 @@ impl Web {
         if !routes::who_may(&asked.method, &asked.path).includes(who.map(|who| who.role)) {
             return match who {
                 None => Answer::go_to("/sign-in"),
-                Some(_) => pages::sorry(403, "Only an Owner of this box may open that."),
+                Some(_) => pages::sorry(403, "Your role on this box does not open that. Ask an Owner."),
             };
         }
         // a password is tried on these, by someone signed in too

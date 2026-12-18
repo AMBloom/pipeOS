@@ -32,6 +32,14 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
   name NEW    give this box a name
   set-job NAME FILE
               give the job NAME the script in FILE
+  jobs        every job, when it runs next, and how it last went
+  schedule NAME DAYS TIME ZONE
+              have the job NAME run by itself, such as: schedule report
+              mon,fri 16:00 Europe/London
+  schedule NAME never
+              no longer
+  remove-job NAME
+              erase the job NAME, its files and what waits for approval
   sticks      the USB sticks a new pipeOS stick could be made on
   make-stick STICK
               say what would be erased to make STICK, one of those, a

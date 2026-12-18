@@ -13,11 +13,12 @@ if [ "${1:-}" != as-root ]; then
     . scripts/door-stand-ins
     # with processes of its own: pipeosd stops all that a job's user runs, and
     # must not meet, or be held up by, anything else on this machine
-    scripts/as-root "$t" unshare --pid --fork --kill-child --mount-proc \
+    scripts/as-root "$t" unshare --net --pid --fork --kill-child --mount-proc \
         sh scripts/check-jobs as-root "$t" "$bin"
     exit
 fi
 
+ip link set lo up
 # In /tmp whatever TMPDIR says: every user here must be able to reach it, and
 # a home directory may be closed to them. It takes a few megabytes.
 sys=$2/sys
@@ -92,6 +93,38 @@ out=$(as 801 cat "$t/data/certificate/key" "$t/data/state/name" 2>&1) || true
 [ "$(refusals "$out")" = 2 ] && [ "$(echo "$out" | wc -l)" = 2 ] \
     && [ "$(as 800 cat "$t/data/certificate/key")" = certificate-key ] && grep -q front-desk "$t/data/state/name" && r=ok || { r=no; echo "$out"; }
 row "the assistant's user is refused the certificate key and the saved state" "$r"
+
+# ---- a script on a schedule, its result held, and a Reviewer who lets it out,
+# on the pages and with the box's own clock: up to a minute is waited
+site=https://127.0.0.1:18443
+as 800 "$t/pipeos" --socket "$t/run/door.sock" dashboard 127.0.0.1:18443 127.0.0.1:18080 2>"$t/run/web.log" &
+pid="$pid $!"
+web() { jar=$t/$1 path=$2; shift 2; curl -sk -b "$jar" -c "$jar" -H "Origin: $site" "$@" "$site$path"; }
+i=0; until web sam /setup | grep -q 'Name this box'; do i=$((i + 1)); [ "$i" -lt 200 ] || { cat "$t/run/web.log"; break; }; sleep 0.05; done
+web sam /setup/you -d 'name=Sam&password=four ordinary words' >/dev/null
+for person in Ben:reviewer Ada:viewer; do
+    web sam /users/add -d "name=${person%:*}&role=${person#*:}&password=four ordinary words" >/dev/null
+    web "${person%:*}" /sign-in -d "name=${person%:*}&password=four ordinary words" >/dev/null
+done
+script='#!/bin/sh
+echo 42 hours > "$RESULTS/week.txt"
+ls '"$t/data/results"' 2>&1
+echo changed >> '"$t/data"'/results/held/hours/*/week.txt
+exit 0'
+soon=$(($(date +%s) + 60))
+web sam /jobs/save -d new=yes -d job=hours --data-urlencode "script=$script" -d "day$(($(date -u -d "@$soon" +%u) - 1))=on" \
+    --data-urlencode "time=$(date -u -d "@$soon" +%H:%M)" -d zone=UTC >/dev/null
+i=0; until web Ben /results | grep -q 'week.txt'; do i=$((i + 1)); [ "$i" -lt 80 ] || break; sleep 1; done
+run=$(ls "$t/data/results/held/hours" 2>/dev/null || true)
+file="job=hours&run=$run&name=week.txt"
+before="$(web Ben "/results/waiting?$file")/$(web Ada "/results/waiting?$file" -o /dev/null -w '%{http_code}')/$(web Ada /results | grep -c week.txt || true)"
+web Ada /results/approve -d "job=hours&run=$run" >/dev/null
+still=$(ls "$t/data/results/held/hours" 2>/dev/null || true)
+web Ben /results/approve -d "job=hours&run=$run" >/dev/null
+[ "$before" = "42 hours/403/0" ] && [ "$still" = "$run" ] && [ "$(web Ada "/results/file?$file")" = "42 hours" ] \
+    && web Ada /results | grep -q 'Approved by Ben' && grep -q '"by":"Ben","did":"approved"' "$t/data/results/decisions" \
+    && r=ok || { r=no; echo "$before / $still"; as 800 "$t/pipeos" --socket "$t/run/door.sock" jobs; cat "$t/run/log" "$t/run/web.log"; }
+row "a script runs when its time comes, and what it leaves is seen by a Viewer only after a Reviewer approved it" "$r"
 
 echo "$((n))/$n rows run"
 exit "$fail"

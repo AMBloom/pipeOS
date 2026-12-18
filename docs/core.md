@@ -304,6 +304,19 @@ Sam, by answering questions.
      other job can open. The assistant has its own user as well. The saved
      state, the vault and the certificate key are in directories closed to
      all of them (`crates/pipeosd/src/jobs.rs`, `scripts/check-jobs`, #438).
+   - What a job leaves in its `$RESULTS` folder is for people. When the job
+     has ended and everything it started is stopped, `pipeosd` copies it to
+     where no job can reach it, and there it waits. A Reviewer or an Owner
+     approves it, which is written down with their name, and only then does
+     a Viewer see it. The dashboard reads results and changes nothing
+     (`crates/pipeosd/src/results.rs`, #389). One run leaves at most 50
+     files and 20 MB; 20 runs of a job may wait, and one file a job writes
+     is at most 64 MB. Nothing clears what was published yet, and nothing
+     limits how much a job writes in all.
+   - A job runs on days and at a time in a time zone, read from the
+     system's own zone files (`crates/pipeosd/src/when.rs`, #386). A run
+     that was missed because the box was off is made up once, when it is on
+     again. Nothing runs by a clock that cannot be right.
    - The uncommitted script-jobs work for the frozen version is the worked
      example the Rust job rules are written from (#386).
 8. **The toolbox** (section 6). The package rule proposed on 2026-12-10 is
