@@ -14,6 +14,8 @@ n=0; fail=0
 row() { n=$((n + 1)); if [ "$2" = ok ]; then echo "PASS $n $1"; else echo "FAIL $n $1"; fail=1; fi; }
 unset PIPEOS_CI_ALL GITHUB_STEP_SUMMARY
 export PIPEOS_CI_BASE=base
+# what passed is remembered here, and forgotten with each fresh repository
+export PIPEOS_CI_PASSED="$t/passed"
 
 g() { git -C "$t/repo" -c user.name=check -c user.email=check@invalid "$@"; }
 check() { # check NAME [INPUTS]: a stand-in that passes, unless a file FAIL-NAME is there
@@ -26,7 +28,7 @@ check() { # check NAME [INPUTS]: a stand-in that passes, unless a file FAIL-NAME
 }
 # fresh: the scratch repository as it left `base`, with three checks
 fresh() {
-    rm -rf "$t/repo"; mkdir -p "$t/repo/scripts" "$t/repo/docs" "$t/repo/crates/door"
+    rm -rf "$t/repo" "$t/passed"; mkdir -p "$t/repo/scripts" "$t/repo/docs" "$t/repo/crates/door"
     cp "$here/scripts/ci.sh" "$t/repo/scripts/ci.sh"
     check code "Cargo.toml crates/"
     check docs "docs/libraries.md"
@@ -38,6 +40,7 @@ fresh() {
 run() { out=$(sh "$t/repo/scripts/ci.sh" "$@" 2>&1) && rc=0 || rc=$?; }
 ran() { echo "$out" | grep -q "^== scripts/check-$1\$"; }
 skipped() { echo "$out" | grep -q "^-- scripts/check-$1: skipped, none of its inputs changed\$"; }
+before() { echo "$out" | grep -q "^-- scripts/check-$1: skipped, it passed on the same files before\$"; }
 last() { echo "$out" | tail -n 1 | grep -q "^$1, in [0-9]* s\$"; }
 
 fresh
@@ -112,6 +115,40 @@ ran code && ! ran docs && ! ran always && last "1 checks run, 0 failed, 0 skippe
 run --all --not check-code
 ! ran code && ran docs && ran always && last "2 checks run, 0 failed, 0 skipped" || r=no
 row "--only runs one check and --not every other: between them, each check once" "$r"
+
+# what passed is not run again while the check and its inputs are the same
+fresh
+echo two > "$t/repo/crates/door/lib.rs"; g commit -q -a -m code
+run
+ran code && ran always && r=ok || r=no
+echo two > "$t/repo/docs/libraries.md"; g commit -q -a -m list
+run
+before code && ! ran code && ran docs && ran always && last "2 checks run, 0 failed, 1 skipped" || r=no
+echo three > "$t/repo/crates/door/lib.rs"
+run
+ran code && before docs || r=no
+: > "$t/repo/FAIL-code"; echo four > "$t/repo/crates/door/lib.rs"
+run
+[ "$rc" = 1 ] && ran code || r=no
+rm "$t/repo/FAIL-code"
+run
+ran code || r=no
+row "a check that passed is not run again on the same files, runs when an input changes, and a failure is not remembered" "$r"
+
+run --all
+ran code && ran docs && ran always && last "3 checks run, 0 failed, 0 skipped" && r=ok || r=no
+row "--all runs every check, also one that passed on the same files" "$r"
+
+# `next` after a merge: nothing differs from it, and what the merge brought
+# has not passed here
+fresh
+echo two > "$t/repo/crates/door/lib.rs"; g commit -q -a -m code; g branch -q -f base
+run --unchecked
+ran code && ran docs && ran always && r=ok || r=no
+echo three > "$t/repo/crates/door/lib.rs"; g commit -q -a -m more; g branch -q -f base
+run --unchecked
+ran code && before docs && ran always && last "2 checks run, 0 failed, 1 skipped" || r=no
+row "--unchecked runs what has not passed on these files, though nothing differs from next" "$r"
 
 # the real checks: each names inputs that exist, or says why it has none
 r=ok

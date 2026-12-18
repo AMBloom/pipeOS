@@ -4,9 +4,17 @@ name: ci-next
 # `next` itself after each merge; the current version's CI lives on `main`
 # and is not touched by this file.
 #
-# A pull request runs the checks its change can reach (scripts/ci.sh). A
-# merge runs every check: that is what catches a check that was skipped and
-# should not have been, and two changes that each passed and break together.
+# A pull request runs the checks its change can reach (scripts/ci.sh), and
+# not one that passed on the same files in an earlier run of it.
+#
+# A merge runs what has not been checked. When the pull request was up to
+# date with `next` and its run passed, the merge holds the very files that
+# run had, and nothing is run again. When `next` had moved, the checks run
+# whose files are not the ones a run on `next` passed with: that is what
+# catches two changes that each passed and break together.
+#
+# Once a night every check runs on `next`, whatever passed before. That is
+# what catches a check that was skipped and should not have been.
 #
 # The run is shared between two builders, side by side: one has
 # scripts/check-start, which starts virtual machines and takes longer than
@@ -18,6 +26,10 @@ on:
     branches: ["next"]
   push:
     branches: ["next"]
+  schedule:
+    # 01:17 in California. GitHub runs this on the default branch, `next`.
+    - cron: "17 9 * * *"
+  workflow_dispatch:
 
 concurrency:
   # A new push to a pull request replaces its run. Each merge into `next`
@@ -25,11 +37,13 @@ concurrency:
   # the branch, GitHub dropped a run that was still waiting when the next
   # merge arrived (#505 and #510, 2026-12-12 and 13), and CLAUDE.md says
   # every merge gets a run.
-  group: ci-next-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: ci-next-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
+  # to ask whether the pull request a merge came from had passed
+  checks: read
 
 jobs:
   checks:
@@ -50,26 +64,59 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # A merge whose files are those of the pull request's last commit, when
+      # both halves of that commit's run passed, was checked already. Only a
+      # pull request that was up to date with `next` gives such a merge.
+      - id: merged
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          from=$(git rev-parse -q --verify 'HEAD^2' || true)
+          if [ -n "$from" ] && [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$from^{tree}")" ]; then
+              passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$from/check-runs?per_page=100" \
+                  --jq '[.check_runs[] | select(.name | startswith("checks (")) | select(.conclusion == "success") | .name] | unique | length')
+              if [ "$passed" = 2 ]; then
+                  echo "checked=yes" >> "$GITHUB_OUTPUT"
+                  echo "These files passed as $from, the pull request's last commit: nothing is run again." | tee -a "$GITHUB_STEP_SUMMARY"
+              fi
+          fi
+      # what passed, by the content of each check's inputs (scripts/ci.sh).
+      # A pull request reads what its own runs and those on `next` left.
+      - if: steps.merged.outputs.checked != 'yes'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/pipeos/passed
+          key: passed-${{ matrix.share }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: passed-${{ matrix.share }}-
       # the Alpine packages scripts/check-image builds the image from: kept
       # between runs, downloaded again only when a lock file changes. Every
       # use compares each checksum with the lock, so a bad copy is refused.
-      - uses: actions/cache@v4
+      - if: steps.merged.outputs.checked != 'yes'
+        uses: actions/cache@v4
         with:
           path: ~/.cache/pipeos/packages
           key: alpine-packages-${{ hashFiles('image/*.lock', 'image/apk-tools') }}
       # scripts/check-start starts the image in a virtual machine. The UEFI
       # firmware it starts a stick with is a locked package, not Ubuntu's.
-      - if: matrix.share == 'start'
+      - if: matrix.share == 'start' && steps.merged.outputs.checked != 'yes'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86
       # scripts/check-cluster gives each of four boxes a network of its own,
       # which needs no root but a user namespace; Ubuntu keeps those from
       # programs it does not know
-      - if: matrix.share == 'rest'
+      - if: matrix.share == 'rest' && steps.merged.outputs.checked != 'yes'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The virtual machines are emulated here, without KVM. This builder is
       # itself a virtual machine, and with KVM inside it the machine's
       # firmware twice stopped before it reached GRUB (#465, #468). Emulated
       # is what the one-CPU run before every push does too (CLAUDE.md).
-      - run: sh scripts/ci.sh ${{ github.event_name == 'push' && '--all' || '' }} ${{ matrix.which }}
+      - if: steps.merged.outputs.checked != 'yes'
+        run: sh scripts/ci.sh ${{ github.event_name == 'push' && '--unchecked' || github.event_name != 'pull_request' && '--all' || '' }} ${{ matrix.which }}
         env:
           PIPEOS_NO_KVM: "1"
+      # kept also when a check failed: those that passed are not run again
+      - if: always() && steps.merged.outputs.checked != 'yes'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/pipeos/passed
+          key: passed-${{ matrix.share }}-${{ github.run_id }}-${{ github.run_attempt }}

@@ -46,8 +46,8 @@ belongs to the whole repository, not to a branch.
 - **Before every push: `sh scripts/ci.sh`.** It runs the checks the change
   can reach: a check says what it depends on in an `# inputs:` line, and is
   skipped when neither it nor anything there differs from `next`. A check
-  without that line always runs, and `sh scripts/ci.sh --all` runs every one
-  (`scripts/check-ci` holds the rules). A push goes up only when that run
+  without that line runs on every change, and `sh scripts/ci.sh --all` runs
+  every one (`scripts/check-ci` holds the rules). A push goes up only when that run
   passes here.
 - GitHub runs the same script on each pull request, shared between two
   builders (`--only check-start` and `--not check-start`), with virtual machines
@@ -60,8 +60,12 @@ belongs to the whole repository, not to a branch.
   change to the programs alone (`crates/`) does not reach them. After a
   change to how `pipeosd` updates, goes back or meets its slots, run
   `TMPDIR=$PWD/target/tmp sh scripts/check-start` here before the push.
-- Every merge into `next` gets a run of every check. A failed run on `next`
-  is put right before anything else is merged.
+- A check that passed is not run again while it and its inputs are the
+  same, here or on GitHub: `scripts/ci.sh` remembers it by their content.
+- A merge into `next` runs what has not been checked: nothing, when the
+  pull request was up to date with `next` and had passed, since the files
+  are the same. Every night GitHub runs every check on `next`. A failed
+  run on `next` is put right before anything else is merged.
 - A branch that passed and is then rebased onto `next`, or merged with it,
   without a conflict needs no second run here.
 - `scripts/check-image` builds the real system image and `scripts/check-start`
