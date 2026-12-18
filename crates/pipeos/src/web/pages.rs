@@ -408,7 +408,7 @@ impl Web {
         match self.ask_with_password(&check) {
             Ok(_) => {}
             Err(None) => return too_many(),
-            Err(Some(why)) if why.contains("many wrong passwords") => return self.me(who, &why),
+            Err(Some(why)) if why.contains("try again in") => return self.me(who, &why),
             Err(Some(_)) => return self.me(who, "that is not your password now"),
         }
         let change = Request::SetPassword {

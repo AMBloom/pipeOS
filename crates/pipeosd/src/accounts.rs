@@ -176,10 +176,11 @@ impl Guesses {
     }
 
     /// Whether a password from this address for this name is looked at now,
-    /// or how long it still has to wait.
+    /// or how long it still has to wait: no time, when it is only that
+    /// another from there is being looked at.
     fn begin(&mut self, from: &Guessed, name: &Guessed, now: Instant) -> Result<(), Duration> {
         if self.looking.contains(from) {
-            return Err(Duration::from_secs(1));
+            return Err(Duration::ZERO);
         }
         match self.wait(from, now).or_else(|| self.wait(name, now)) {
             Some(left) => Err(left),
@@ -207,6 +208,10 @@ impl Guesses {
     }
 
     fn count(&mut self, whose: Guessed, free: u32, longest: Duration, now: Instant) {
+        // When one is forgotten to make room, the new one begins with its
+        // free tries used up: or filling the room with made-up names would
+        // give every name its free tries back.
+        let mut begins = 0;
         if self.wrong.len() >= MOST_GUESSED
             && !self.wrong.contains_key(&whose)
             && let Some(oldest) = self
@@ -216,8 +221,9 @@ impl Guesses {
                 .map(|(whose, _)| whose.clone())
         {
             self.wrong.remove(&oldest);
+            begins = free;
         }
-        let (wrong, until) = self.wrong.entry(whose).or_insert((0, now));
+        let (wrong, until) = self.wrong.entry(whose).or_insert((begins, now));
         *wrong += 1;
         let wait = match wrong.saturating_sub(free) {
             0 => Duration::ZERO,
@@ -303,6 +309,9 @@ impl Accounts {
             whose(None),
         );
         if let Err(left) = guesses().begin(&from, &name_alone, Instant::now()) {
+            if left.is_zero() {
+                return Err("a password from here is being looked at: try again in a moment".into());
+            }
             return Err(format!(
                 "that name has had many wrong passwords: try again in {} seconds",
                 left.as_secs() + 1
@@ -717,6 +726,15 @@ mod tests {
             guesses.end(whose(Some(&address.to_string())), name.clone(), Some(false), start);
         }
         assert_eq!(guesses.begin(&sam, &name, start), Err(WAIT_FOR_A_NAME));
+
+        // when there is no room, a new count begins with its free tries gone
+        let mut guesses = Guesses::default();
+        for made_up in 0..MOST_GUESSED {
+            let whose = (PathBuf::from("/a-box"), made_up.to_string(), None);
+            guesses.count(whose, FREE, LONGEST_WAIT, start);
+        }
+        guesses.end(eve.clone(), name.clone(), Some(false), start);
+        assert_eq!(guesses.begin(&eve, &name, start), Err(Duration::from_secs(2)));
 
         // through the door: a right password is not looked at during the wait
         let accounts = unclaimed("waits");
