@@ -18,6 +18,8 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, chown};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use door::{Decided, Decision};
+
 use crate::jobs::directory;
 
 /// The most that one run may leave.
@@ -142,7 +144,7 @@ pub fn decide(data: &Path, job: &str, run: u64, approve: bool, by: &str, now: u6
     if !held.is_dir() {
         return Err("somebody has decided about that already".into());
     }
-    let did = if approve { "approved" } else { "rejected" };
+    let did = if approve { Decided::Approved } else { Decided::Rejected };
     write_down(&results, job, Some(run), did, by, now)?;
     let act = || {
         if !approve {
@@ -155,19 +157,27 @@ pub fn decide(data: &Path, job: &str, run: u64, approve: bool, by: &str, now: u6
         fs::rename(&held, side.join(job).join(run.to_string()))?;
         File::open(side.join(job))?.sync_all()
     };
-    act().map_err(|e| format!("it could not be {did}: {e}"))
+    act().map_err(|e| format!("it could not be {}: {e}", if approve { "approved" } else { "rejected" }))
 }
 
 /// Writes down that somebody trusted a job, or no longer does.
 pub fn trusted(data: &Path, job: &str, trusted: bool, by: &str, now: u64) -> Result<(), String> {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-    let did = if trusted { "trusted" } else { "not trusted" };
+    let did = if trusted { Decided::Trusted } else { Decided::NotTrusted };
     write_down(&folder(data), job, None, did, by, now)
 }
 
 /// One line of JSON for each decision.
-fn write_down(results: &Path, job: &str, run: Option<u64>, did: &str, by: &str, now: u64) -> Result<(), String> {
-    let line = serde_json::json!({"when": now, "by": by, "did": did, "job": job, "run": run});
+fn write_down(results: &Path, job: &str, run: Option<u64>, did: Decided, by: &str, now: u64) -> Result<(), String> {
+    let (by, job) = (by.into(), job.into());
+    let decision = Decision {
+        by,
+        did,
+        job,
+        run,
+        when: now,
+    };
+    let line = serde_json::to_string(&decision).map_err(|e| e.to_string())?;
     let path = results.join("decisions");
     let write = || {
         let mut file = OpenOptions::new().append(true).create(true).mode(0o640).open(&path)?;

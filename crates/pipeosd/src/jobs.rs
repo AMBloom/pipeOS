@@ -282,10 +282,22 @@ pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
     Ok(jobs.collect())
 }
 
+/// One line of a job's history, as it is kept. The fields are in the order
+/// of the alphabet, as the lines have had them from the first.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Kept {
+    /// What the script ended with; none when it was stopped.
+    code: Option<i32>,
+    problem: Option<String>,
+    seconds: u64,
+    /// In seconds since 1970.
+    started: u64,
+}
+
 /// One line of a history.
 fn run_of(line: &str, zone: Option<&when::Zone>) -> Option<JobRun> {
-    let line: serde_json::Value = serde_json::from_str(line).ok()?;
-    let started = line["started"].as_u64()?;
+    let line: Kept = serde_json::from_str(line).ok()?;
+    let started = line.started;
     let at = match zone {
         Some(zone) => zone.says(started),
         None => {
@@ -297,7 +309,7 @@ fn run_of(line: &str, zone: Option<&when::Zone>) -> Option<JobRun> {
             format!("{day} {hour:02}:{minute:02} UTC")
         }
     };
-    let problem = match (line["problem"].as_str(), line["code"].as_i64()) {
+    let problem = match (line.problem, line.code) {
         (Some(why), _) => Some(why.chars().take(WHY_SHOWN).collect()),
         (None, Some(0)) => None,
         (None, Some(code)) => Some(format!("it ended with {code}")),
@@ -305,7 +317,7 @@ fn run_of(line: &str, zone: Option<&when::Zone>) -> Option<JobRun> {
     };
     Some(JobRun {
         at,
-        seconds: line["seconds"].as_u64()?,
+        seconds: line.seconds,
         problem,
     })
 }
@@ -513,10 +525,14 @@ pub fn run(data: &Path, name: &str, limit: Duration, working: &Working) -> Resul
         .err()
         .or(swept.as_ref().err())
         .or(gathered.as_ref().err());
-    let line = serde_json::json!({
-        "started": started_at, "seconds": began.elapsed().as_secs(), "code": code, "problem": problem,
-    });
-    if let Err(why) = working.add_to_history(name, &line.to_string()) {
+    let line = Kept {
+        code,
+        problem: problem.cloned(),
+        seconds: began.elapsed().as_secs(),
+        started: started_at,
+    };
+    let line = serde_json::to_string(&line).unwrap_or_default();
+    if let Err(why) = working.add_to_history(name, &line) {
         eprintln!("pipeosd: {why}");
     }
     if ended.is_err() {
@@ -622,6 +638,16 @@ mod tests {
         assert!(is_live_and_of(&status("S", 10_001), 10_001));
         assert!(!is_live_and_of(&status("S", 1_000), 10_001));
         assert!(!is_live_and_of(&status("Z", 10_001), 10_001));
+    }
+
+    #[test]
+    fn a_line_of_history_is_kept_as_the_lines_in_the_file_are() {
+        let line = r#"{"code":2,"problem":null,"seconds":3,"started":86400}"#;
+        let kept: Kept = serde_json::from_str(line).unwrap();
+        assert_eq!(serde_json::to_string(&kept).unwrap(), line);
+        let run = run_of(line, None).unwrap();
+        assert_eq!((run.seconds, run.problem.as_deref()), (3, Some("it ended with 2")));
+        assert!(run.at.ends_with("00:00 UTC"), "{}", run.at);
     }
 
     #[test]
