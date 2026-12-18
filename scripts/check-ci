@@ -150,19 +150,28 @@ run --unchecked
 ran code && before docs && ran always && last "2 checks run, 0 failed, 1 skipped" || r=no
 row "--unchecked runs what has not passed on these files, though nothing differs from next" "$r"
 
-# the real checks: each names inputs that exist, or says why it has none
+# the real checks: each names inputs that exist and every script it calls,
+# or says why it has none
 r=ok
 for c in scripts/check-*; do
-    inputs=$(sed -n 's/^# inputs: //p' "$c")
-    if [ -z "$inputs" ]; then
+    inputs=$(sh scripts/ci.sh --inputs "$c")
+    if [ -z "${inputs# }" ]; then
         grep -q '^# No inputs line: ' "$c" || { echo "  $c: no inputs line, and no reason given"; r=no; }
         continue
     fi
     for input in $inputs; do
         [ -e "$input" ] || { echo "  $c: input $input is not there"; r=no; }
     done
+    for called in $(grep -v '^#' "$c" | grep -o 'scripts/[a-z][a-z-]*' | sort -u); do
+        [ -e "$called" ] && [ "$called" != "$c" ] || continue
+        named=no
+        for input in $inputs; do
+            case $called in "$input" | "${input%/}"/*) named=yes ;; esac
+        done
+        [ "$named" = yes ] || { echo "  $c: calls $called, which is not among its inputs"; r=no; }
+    done
 done
-row "every check here names inputs that exist, or says why it always runs" "$r"
+row "every check here names inputs that exist and every script it calls, or says why it always runs" "$r"
 
 echo "$((n))/$n rows run"
 exit "$fail"

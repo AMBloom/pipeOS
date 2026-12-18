@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ scripts/door-stand-ins scripts/next-version-list image/trial-keys/ image/tools.lock scripts/c-compiler scripts/fetch-packages
+# inputs: @programs scripts/door-stand-ins scripts/next-version-list image/trial-keys/
 #
 # An update, a version being tried, and going back, on a stand-in box: the
 # things a virtual machine cannot show cheaply, such as that no other

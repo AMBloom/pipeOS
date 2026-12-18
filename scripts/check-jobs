@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ scripts/door-stand-ins scripts/as-root image/tools.lock scripts/c-compiler scripts/fetch-packages
+# inputs: @programs scripts/door-stand-ins scripts/as-root
 #
 # Jobs and the assistant are not root (#438), tried with the real programs and
 # real users: pipeosd runs as root (scripts/as-root), the dashboard's user

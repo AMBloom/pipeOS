@@ -14,7 +14,9 @@
 #
 #   # inputs: PATH PATH ...
 #
-# each a file or a directory (ending in /), from the top of the repository.
+# each a file or a directory (ending in /), from the top of the repository,
+# or one of the two lists below by its name: @programs, @image. A check
+# names every script it calls; scripts/check-ci compares.
 # The check runs when a file that differs from `next` is one of them or is
 # under one of them, or is the check itself. A check with no such line
 # always runs.
@@ -42,6 +44,28 @@
 # something out. When in doubt, a check runs.
 set -eu
 cd "$(dirname "$0")/.."
+
+# what the two programs are built from
+programs="Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ image/tools.lock scripts/c-compiler scripts/fetch-packages"
+# what the system image is built from. Not crates/: a check of the image
+# builds the programs for itself, and a change to them alone is seen by the
+# checks of the programs (CLAUDE.md)
+image="Cargo.toml Cargo.lock vendor/ rust-toolchain.toml .cargo/ image/ scripts/build-trial scripts/build-release scripts/assemble-image scripts/make-boot-partition scripts/fetch-packages scripts/c-compiler scripts/as-root scripts/make-stick scripts/sign-release .gitignore LICENSE NOTICE"
+
+# inputs_of CHECK: what its inputs line says, with the lists written out
+inputs_of() {
+    for input in $(sed -n 's/^# inputs: //p' "$1"); do
+        case $input in
+        @programs) echo "$programs" ;;
+        @image) echo "$image" ;;
+        *) echo "$input" ;;
+        esac
+    done | tr '\n' ' '
+}
+if [ "${1:-}" = --inputs ] && [ $# = 2 ]; then
+    inputs_of "$2"; echo
+    exit
+fi
 
 # the system image is built once for the whole run: each check that needs it
 # asks scripts/build-trial --once for it in this directory, new for this run
@@ -89,7 +113,7 @@ fi
 # reaches CHECK: whether the change can reach this check
 reaches() {
     [ "$all" = no ] || return 0
-    inputs=$(sed -n 's/^# inputs: //p' "$1")
+    inputs=$(inputs_of "$1")
     [ -n "$inputs" ] || return 0
     for input in $1 $inputs; do
         if awk -v p="${input%/}" '$0 == p || index($0, p "/") == 1 { found = 1 } END { exit !found }' "$changed"; then
@@ -118,7 +142,7 @@ fi
 # record CHECK: where it is written that this check passed on these files
 record() {
     [ -n "$now" ] || return 1
-    inputs=$(sed -n 's/^# inputs: //p' "$1")
+    inputs=$(inputs_of "$1")
     {
         echo "$1 ${PIPEOS_NO_KVM:-} $(uname -m)"
         # everything, for the check that says no inputs
