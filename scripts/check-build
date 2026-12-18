@@ -1,5 +1,5 @@
 #!/bin/sh
-# inputs: Cargo.toml Cargo.lock crates/ vendor/ rust-toolchain.toml rustfmt.toml .cargo/ image/tools.lock scripts/c-compiler scripts/fetch-packages
+# inputs: @programs
 #
 # The workspace builds both programs with no network, from the library source
 # in vendor/, with the pinned toolchain; it is formatted, free of lint
