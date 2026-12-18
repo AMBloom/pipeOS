@@ -9,6 +9,7 @@ mod boot;
 mod caller;
 mod certificates;
 mod clock;
+mod egress;
 mod hardware;
 mod health;
 mod installer;
@@ -19,6 +20,7 @@ mod results;
 mod slots;
 mod state;
 mod updating;
+mod vault;
 mod watchdog;
 mod when;
 mod working;
@@ -55,6 +57,8 @@ struct Settings {
     working: working::Working,
     write_out_every: Duration,
     watchdog: Option<PathBuf>,
+    ca_bundle: PathBuf,
+    egress_test: egress::TestOptions,
 }
 
 const USAGE: &str = "usage: pipeosd --allow-uid UID [--socket PATH] [--sys-root DIR] [--health-limit SECONDS]
@@ -105,6 +109,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
     let mut working_dir = None;
     let mut write_out_every = Duration::from_secs(3600);
     let mut watchdog = None;
+    let mut ca_bundle = PathBuf::from("/etc/ssl/certs/ca-certificates.crt");
+    let mut egress_test = egress::TestOptions::default();
     let mut release_keys = PathBuf::from(release::signature::Keys::IN_THE_IMAGE);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
@@ -120,6 +126,18 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
             "--boot-dir" => boot_dir = Some(PathBuf::from(value("--boot-dir")?)),
             "--working-dir" => working_dir = Some(PathBuf::from(value("--working-dir")?)),
             "--watchdog" => watchdog = Some(PathBuf::from(value("--watchdog")?)),
+            "--ca-bundle" => ca_bundle = PathBuf::from(value("--ca-bundle")?),
+            "--egress-test-loopback" => egress_test.allow_loopback = true,
+            "--egress-test-host" => {
+                let spec = value("--egress-test-host")?;
+                let (host, ip) = spec
+                    .split_once('=')
+                    .ok_or_else(|| format!("--egress-test-host: '{spec}' needs HOST=IP"))?;
+                let ip = ip
+                    .parse()
+                    .map_err(|_| format!("--egress-test-host: '{ip}' is not an IP address"))?;
+                egress_test.host_overrides.insert(host.to_ascii_lowercase(), ip);
+            }
             "--release-keys" => release_keys = value("--release-keys")?.into(),
             "--allow-uid" => {
                 let text = value("--allow-uid")?;
@@ -143,6 +161,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Settings>
         working: working::Working::new(&memory, &data_volume.join("working")),
         write_out_every,
         watchdog,
+        ca_bundle,
+        egress_test,
         socket,
         allow_uid,
         sys_root,
@@ -406,11 +426,22 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
         },
         Request::SetSchedule { job, .. }
         | Request::SetTrusted { job, .. }
+        | Request::SetEgress { job, .. }
+        | Request::SetJobLan { job, .. }
+        | Request::SetJobTls12 { job, .. }
         | Request::RemoveJob { job }
         | Request::Decide { job, .. } => {
             let done = with_jobs(job, settings, |data| match request {
                 Request::SetSchedule { when, .. } => jobs::set_schedule(data, job, when.as_ref()),
                 Request::SetTrusted { trusted, by, .. } => jobs::set_trusted(data, job, *trusted, by),
+                Request::SetEgress {
+                    hosts,
+                    secrets,
+                    max_bytes,
+                    ..
+                } => jobs::set_egress(data, job, hosts, secrets, *max_bytes),
+                Request::SetJobLan { allow_lan, by, .. } => jobs::set_allow_lan(data, job, *allow_lan, by),
+                Request::SetJobTls12 { allow_tls12, by, .. } => jobs::set_allow_tls12(data, job, *allow_tls12, by),
                 Request::Decide { run, approve, by, .. } => {
                     let now = clock::look(&settings.state_dir).now;
                     results::decide(data, job, *run, *approve, by, now)
@@ -422,8 +453,39 @@ fn carry_out(request: &Request, settings: &Settings) -> Response {
                 Err(reason) => Response::Refused { reason },
             }
         }
+        Request::Secrets {} => {
+            match health::data_volume_is_mounted(&places(settings)).and_then(|()| vault::list(&settings.data_volume)) {
+                Ok(secrets) => Response::Secrets { secrets },
+                Err(reason) => Response::Refused { reason },
+            }
+        }
+        Request::SetSecret {
+            name,
+            host,
+            header,
+            bearer,
+            value,
+        } => match health::data_volume_is_mounted(&places(settings))
+            .and_then(|()| vault::set(&settings.data_volume, name, host, header, *bearer, value.text()))
+        {
+            Ok(()) => Response::SecretSaved { name: name.clone() },
+            Err(reason) => Response::Refused { reason },
+        },
+        Request::RemoveSecret { name } => match health::data_volume_is_mounted(&places(settings))
+            .and_then(|()| vault::remove(&settings.data_volume, name))
+        {
+            Ok(()) => Response::SecretSaved { name: name.clone() },
+            Err(reason) => Response::Refused { reason },
+        },
         Request::RunJob { job } => match with_jobs(job, settings, |data| {
-            jobs::run(data, job, door::JOB_LIMIT, &settings.working)
+            jobs::run(
+                data,
+                job,
+                door::JOB_LIMIT,
+                &settings.working,
+                &settings.ca_bundle,
+                &settings.egress_test,
+            )
         }) {
             Ok(jobs::Ran { code, output }) => Response::JobRan { code, output },
             Err(reason) => Response::Refused { reason },

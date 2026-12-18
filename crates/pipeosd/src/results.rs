@@ -18,7 +18,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, chown};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use door::{Decided, Decision};
+use door::{Decided, Decision, EgressSummary};
 
 use crate::jobs::directory;
 
@@ -148,6 +148,7 @@ pub fn decide(data: &Path, job: &str, run: u64, approve: bool, by: &str, now: u6
     write_down(&results, job, Some(run), did, by, now)?;
     let act = || {
         if !approve {
+            let _ = fs::remove_file(results.join("meta").join(job).join(format!("{run}.json")));
             return fs::remove_dir_all(&held);
         }
         let group = fs::metadata(&results)?.gid();
@@ -165,6 +166,59 @@ pub fn trusted(data: &Path, job: &str, trusted: bool, by: &str, now: u64) -> Res
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let did = if trusted { Decided::Trusted } else { Decided::NotTrusted };
     write_down(&folder(data), job, None, did, by, now)
+}
+
+/// Writes down that somebody allowed or blocked local-network access for a job.
+pub fn lan(data: &Path, job: &str, allow_lan: bool, by: &str, now: u64) -> Result<(), String> {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let did = if allow_lan {
+        Decided::LanAllowed
+    } else {
+        Decided::LanBlocked
+    };
+    write_down(&folder(data), job, None, did, by, now)
+}
+
+/// Writes down that somebody allowed or blocked TLS 1.2 fallback for a job.
+pub fn tls12(data: &Path, job: &str, allow_tls12: bool, by: &str, now: u64) -> Result<(), String> {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let did = if allow_tls12 {
+        Decided::Tls12Allowed
+    } else {
+        Decided::Tls12Blocked
+    };
+    write_down(&folder(data), job, None, did, by, now)
+}
+
+/// Saves the tamper-proof network activity summary for a job run under
+/// `results/meta/JOB/RUN.json` (`0o640`, readable by the dashboard, unreachable
+/// by jobs).
+pub fn save_egress_meta(data: &Path, job: &str, run: u64, summary: &EgressSummary) -> Result<(), String> {
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let results = folder(data);
+    let failed = |e: io::Error| format!("the egress summary could not be kept: {e}");
+    let save = || {
+        let group = fs::metadata(&results)?.gid();
+        let meta = results.join("meta");
+        directory(&meta, 0, group, 0o750)?;
+        let of_job = meta.join(job);
+        directory(&of_job, 0, group, 0o750)?;
+        let json = serde_json::to_string(summary).map_err(io::Error::other)?;
+        let beside = of_job.join(format!("{run}.json.new"));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o640)
+            .open(&beside)?;
+        file.write_all(json.as_bytes())?;
+        file.write_all(b"\n")?;
+        chown(&beside, Some(0), Some(group))?;
+        file.sync_all()?;
+        fs::rename(&beside, of_job.join(format!("{run}.json")))?;
+        File::open(&of_job)?.sync_all()
+    };
+    save().map_err(failed)
 }
 
 /// One line of JSON for each decision.

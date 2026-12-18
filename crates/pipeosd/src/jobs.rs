@@ -33,11 +33,11 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use door::{Job, JobRun, When};
+use door::{EgressPolicy, EgressSummary, Job, JobRun, When};
 use serde::{Deserialize, Serialize};
 
 use crate::working::Working;
-use crate::{results, when};
+use crate::{egress, results, state, vault, when};
 
 /// The most jobs a box has, so that all of them fit in one answer.
 const MOST_JOBS: usize = 50;
@@ -58,6 +58,12 @@ const WHY_SHOWN: usize = 120;
 /// The longest script: as JSON it must fit in a request.
 const LONGEST_SCRIPT: usize = 32 * 1024;
 
+/// Maximum allowed hosts and bound secrets per job.
+const MOST_HOSTS: usize = 20;
+const MOST_JOB_SECRETS: usize = 20;
+const MIN_EGRESS_BYTES: u64 = 1024;
+const MAX_EGRESS_BYTES: u64 = 500 * 1024 * 1024;
+
 /// Held while a job is made, changed or removed: two new ones must not be
 /// given the same user.
 static ONE: Mutex<()> = Mutex::new(());
@@ -71,6 +77,7 @@ struct Plan {
     /// When that was set: a time that was before it is not caught up with.
     since: u64,
     trusted: bool,
+    egress: EgressPolicy,
 }
 
 /// The user numbers jobs are given, above every number the image uses.
@@ -227,6 +234,78 @@ pub fn set_trusted(data: &Path, name: &str, trusted: bool, by: &str) -> Result<(
     change_plan(data, name, |plan| plan.trusted = trusted)
 }
 
+/// Sets where a job may reach on the network and which bound secrets it may use.
+pub fn set_egress(
+    data: &Path,
+    name: &str,
+    hosts: &[String],
+    secrets: &[String],
+    max_bytes: Option<u64>,
+) -> Result<(), String> {
+    let folder = folder_of(data, name)?;
+    let allow_lan = plan_of(&folder).egress.allow_lan;
+    if hosts.len() > MOST_HOSTS {
+        return Err(format!("a job may allow at most {MOST_HOSTS} sites"));
+    }
+    if secrets.len() > MOST_JOB_SECRETS {
+        return Err(format!("a job may use at most {MOST_JOB_SECRETS} secrets"));
+    }
+    if let Some(limit) = max_bytes
+        && !(MIN_EGRESS_BYTES..=MAX_EGRESS_BYTES).contains(&limit)
+    {
+        return Err(format!(
+            "the data limit must be between {MIN_EGRESS_BYTES} bytes and {} MB",
+            MAX_EGRESS_BYTES / 1024 / 1024
+        ));
+    }
+    let mut clean_hosts = Vec::new();
+    for raw in hosts {
+        let h = vault::check_host(raw, allow_lan)?;
+        if !clean_hosts.contains(&h) {
+            clean_hosts.push(h);
+        }
+    }
+    let known = vault::list(data)?;
+    let mut clean_secrets = Vec::new();
+    for raw in secrets {
+        let s = raw.trim().to_ascii_lowercase();
+        if !state::is_a_box_name(&s) || !known.iter().any(|k| k.name == s) {
+            return Err(format!("there is no secret {raw}"));
+        }
+        if !clean_secrets.contains(&s) {
+            clean_secrets.push(s);
+        }
+    }
+    change_plan(data, name, |plan| {
+        plan.egress.hosts = clean_hosts;
+        plan.egress.secrets = clean_secrets;
+        plan.egress.max_bytes = max_bytes;
+    })
+}
+
+/// Allows or blocks a job from reaching RFC1918 local-network addresses.
+pub fn set_allow_lan(data: &Path, name: &str, allow_lan: bool, by: &str) -> Result<(), String> {
+    let folder = folder_of(data, name)?;
+    if !allow_lan
+        && plan_of(&folder)
+            .egress
+            .hosts
+            .iter()
+            .any(|h| vault::host_requires_lan(h))
+    {
+        return Err("take local-network sites off this job's allowed sites first".into());
+    }
+    results::lan(data, name, allow_lan, by, now())?;
+    change_plan(data, name, |plan| plan.egress.allow_lan = allow_lan)
+}
+
+/// Allows or blocks a job from falling back to TLS 1.2 for older sites.
+pub fn set_allow_tls12(data: &Path, name: &str, allow_tls12: bool, by: &str) -> Result<(), String> {
+    folder_of(data, name)?;
+    results::tls12(data, name, allow_tls12, by, now())?;
+    change_plan(data, name, |plan| plan.egress.allow_tls12 = allow_tls12)
+}
+
 /// Takes a job away, with its files, its history and what waits. What it
 /// published stays.
 pub fn remove(data: &Path, name: &str, working: &Working) -> Result<(), String> {
@@ -241,7 +320,8 @@ pub fn remove(data: &Path, name: &str, working: &Working) -> Result<(), String> 
         fs::rename(&folder, &making)?;
         File::open(data.join("jobs"))?.sync_all()?;
         results::remove(&making)?;
-        results::remove(&results::folder(data).join("held").join(name))
+        results::remove(&results::folder(data).join("held").join(name))?;
+        results::remove(&results::folder(data).join("meta").join(name))
     };
     remove().map_err(|e| format!("the job {name} was not removed: {e}"))?;
     working.forget_history(name);
@@ -277,6 +357,7 @@ pub fn list(data: &Path, working: &Working) -> Result<Vec<Job>, String> {
             trusted: plan.trusted,
             running,
             runs,
+            egress: plan.egress,
         }
     });
     Ok(jobs.collect())
@@ -454,7 +535,14 @@ fn write_started(folder: &Path) -> io::Result<u64> {
 
 /// Runs a job as its own user, and waits for it. Whatever it started and
 /// left running is stopped with it.
-pub fn run(data: &Path, name: &str, limit: Duration, working: &Working) -> Result<Ran, String> {
+pub fn run(
+    data: &Path,
+    name: &str,
+    limit: Duration,
+    working: &Working,
+    ca_bundle: &Path,
+    egress_test: &egress::TestOptions,
+) -> Result<Ran, String> {
     let folder = data.join("jobs").join(name);
     if !folder.is_dir() {
         return Err(format!("there is no job {name}"));
@@ -464,6 +552,7 @@ pub fn run(data: &Path, name: &str, limit: Duration, working: &Working) -> Resul
     };
     // only now: until here the job could be removed, and another made
     let user = user_of(&folder)?;
+    let plan = plan_of(&folder);
     let mut output = OpenOptions::new()
         .read(true)
         .write(true)
@@ -478,10 +567,22 @@ pub fn run(data: &Path, name: &str, limit: Duration, working: &Working) -> Resul
     results::remove(&leaves)
         .and_then(|()| directory(&leaves, user, user, 0o700))
         .map_err(|e| format!("the job {name} has nowhere to leave results: {e}"))?;
+    let proxy = if plan.egress.hosts.is_empty() {
+        None
+    } else {
+        Some(egress::RunningProxy::start(
+            plan.egress.clone(),
+            data.to_path_buf(),
+            ca_bundle.to_path_buf(),
+            Instant::now() + limit,
+            egress_test.clone(),
+        )?)
+    };
     let started_at = write_started(&folder).map_err(|e| format!("the job {name} was not started: {e}"))?;
     // Another user with no groups of root's, which the standard library
     // sees to, and no way back: setpriv makes a set-uid program powerless.
-    let started = Command::new("prlimit")
+    let mut command = Command::new("prlimit");
+    command
         // what it prints is a file too, and root's
         .arg(format!("--fsize={LARGEST_FILE}"))
         // so many that no script notices, and too few to fill the table of
@@ -498,9 +599,22 @@ pub fn run(data: &Path, name: &str, limit: Duration, working: &Working) -> Resul
         .stdout(printed(&output)?)
         .stderr(printed(&output)?)
         .uid(user)
-        .gid(user)
-        .spawn();
-    let mut child = started.map_err(|e| format!("the job {name} did not start: {e}"))?;
+        .gid(user);
+    if let Some(proxy) = &proxy {
+        for (k, v) in proxy.env_vars() {
+            command.env(k, v);
+        }
+    }
+    let started = command.spawn();
+    let mut child = match started {
+        Ok(child) => child,
+        Err(e) => {
+            if let Some(proxy) = proxy {
+                let _ = proxy.finish();
+            }
+            return Err(format!("the job {name} did not start: {e}"));
+        }
+    };
     let began = Instant::now();
     let ended = loop {
         match child.try_wait() {
@@ -511,15 +625,22 @@ pub fn run(data: &Path, name: &str, limit: Duration, working: &Working) -> Resul
         }
     };
     let swept = stop_all_of(user);
+    let egress_summary = proxy.map_or_else(EgressSummary::default, egress::RunningProxy::finish);
     let code = ended.as_ref().ok().and_then(ExitStatus::code);
     // only once nothing of the job's is left running to change it
     let gathered = match (&swept, code) {
-        (Ok(()), Some(0)) => {
-            let trusted = plan_of(&folder).trusted;
-            results::gather(data, name, started_at, &leaves, user, trusted).map(drop)
-        }
-        _ => Ok(()),
+        (Ok(()), Some(0)) => results::gather(data, name, started_at, &leaves, user, plan.trusted),
+        _ => Ok(0),
     };
+    let has_egress = !egress_summary.allowed.is_empty()
+        || !egress_summary.blocked.is_empty()
+        || !egress_summary.secrets_used.is_empty();
+    let meta_saved = if has_egress || matches!(gathered, Ok(count) if count > 0) {
+        results::save_egress_meta(data, name, started_at, &egress_summary)
+    } else {
+        Ok(())
+    };
+    let gathered = gathered.map(drop).and(meta_saved);
     let problem = ended
         .as_ref()
         .err()

@@ -9,6 +9,7 @@
 //! signature file", #360): the two signature algorithms, each named as the
 //! signature file names it, and the two digests that file uses.
 
+pub mod aead;
 pub mod certificate;
 pub mod password;
 pub mod tls;
@@ -16,7 +17,44 @@ pub mod tls;
 use std::fmt;
 
 use aws_lc_rs::signature::{self, KeyPair as _};
-use aws_lc_rs::{digest, rand};
+use aws_lc_rs::{constant_time, digest, rand};
+
+/// Bytes holding a secret, wiped when dropped and never printed.
+pub struct SecretBytes(Vec<u8>);
+
+impl SecretBytes {
+    /// Wraps `bytes` so they are wiped when dropped.
+    #[must_use]
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    /// The secret bytes themselves.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SecretBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SecretBytes")
+    }
+}
+
+impl Drop for SecretBytes {
+    fn drop(&mut self) {
+        self.0.fill(0);
+        std::hint::black_box(&mut self.0);
+    }
+}
+
+/// Whether `a` and `b` are the same bytes, compared in constant time for
+/// equal lengths.
+#[must_use]
+pub fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+    constant_time::verify_slices_are_equal(a, b).is_ok()
+}
 
 /// A signature algorithm. Everything pipeOS signs is signed with both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

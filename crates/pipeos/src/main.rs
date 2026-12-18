@@ -41,6 +41,18 @@ const USAGE: &str = "usage: pipeos [--socket PATH] COMMAND
               no longer
   remove-job NAME
               erase the job NAME, its files and what waits for approval
+  egress NAME HOSTS [SECRETS]
+              set allowed sites (comma-separated, or `none`) and vault secrets
+              for the job NAME
+  egress-lan NAME allow|block
+              allow or block local-network addresses for the job NAME
+  egress-tls12 NAME allow|block
+              allow or block TLS 1.2 fallback for the job NAME
+  secrets     list every secret in the vault (metadata only)
+  set-secret NAME HOST FILE [HEADER]
+              save a secret from FILE bound to HOST
+  remove-secret NAME
+              remove the secret NAME from the vault
   sticks      the USB sticks a new pipeOS stick could be made on
   make-stick STICK
               say what would be erased to make STICK, one of those, a

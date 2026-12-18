@@ -15,15 +15,17 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::fs;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::signature::{KeyPair, ML_DSA_87_SIGNING, PqdsaKeyPair};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::client::{AlwaysResolvesClientRawPublicKeys, Resumption};
+use rustls::client::{AlwaysResolvesClientRawPublicKeys, Resumption, WebPkiServerVerifier};
 use rustls::crypto::aws_lc_rs::{self as with_aws_lc, kx_group};
 use rustls::crypto::{
     CryptoProvider, SupportedKxGroup, WebPkiSupportedAlgorithms, verify_tls13_signature_with_raw_key,
@@ -33,10 +35,10 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, SubjectPublic
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::server::{AlwaysResolvesServerRawPublicKeys, ClientHello, NoServerSessionStorage, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
-use rustls::version::TLS13;
+use rustls::version::{TLS12, TLS13};
 use rustls::{
-    ClientConfig, ClientConnection, DigitallySignedStruct, DistinguishedName, ServerConfig, ServerConnection,
-    SignatureScheme, StreamOwned,
+    ClientConfig, ClientConnection, DigitallySignedStruct, DistinguishedName, RootCertStore, ServerConfig,
+    ServerConnection, SignatureScheme, StreamOwned,
 };
 
 use crate::password::{hex, unhex};
@@ -549,6 +551,101 @@ impl Write for Link {
     }
 }
 
+// ---- the box and an external site (egress gateway)
+
+/// Verified TLS client for outbound HTTPS connections from the egress proxy.
+///
+/// Prefers hybrid post-quantum key exchange (`X25519MLKEM768`) with standard
+/// ECDHE fallback for external APIs. Enforces TLS 1.3 unless `allow_tls12`
+/// is explicitly enabled by an Owner.
+#[derive(Debug, Clone)]
+pub struct Upstream {
+    tls13_only: Arc<ClientConfig>,
+    with_tls12: Arc<ClientConfig>,
+}
+
+/// An encrypted connection to an external HTTPS server.
+pub type ToUpstream = StreamOwned<ClientConnection, Timed>;
+
+fn upstream_provider() -> Arc<CryptoProvider> {
+    let base = with_aws_lc::default_provider();
+    let mut kx_groups: Vec<&'static dyn SupportedKxGroup> = vec![kx_group::X25519MLKEM768];
+    for group in base.kx_groups {
+        if group.name() != kx_group::X25519MLKEM768.name() {
+            kx_groups.push(group);
+        }
+    }
+    Arc::new(CryptoProvider { kx_groups, ..base })
+}
+
+impl Upstream {
+    /// Builds an [`Upstream`] verifier from the PEM certificate bundle at `path`.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be read or contains no usable root certificates.
+    pub fn from_ca_file(path: &Path) -> Result<Self, Failed> {
+        let bytes = fs::read(path).map_err(|_| Failed("read the certificate authorities"))?;
+        Self::from_ca_pem(&bytes)
+    }
+
+    /// Builds an [`Upstream`] verifier from PEM-encoded root certificates.
+    ///
+    /// # Errors
+    ///
+    /// When `pem_bytes` contains no usable root certificates.
+    pub fn from_ca_pem(pem_bytes: &[u8]) -> Result<Self, Failed> {
+        let failed = Failed("load the certificate authorities");
+        let certs: Vec<CertificateDer<'_>> = CertificateDer::pem_slice_iter(pem_bytes)
+            .filter_map(Result::ok)
+            .collect();
+        let mut roots = RootCertStore::empty();
+        let (added, _) = roots.add_parsable_certificates(certs);
+        if added == 0 {
+            return Err(failed);
+        }
+        let provider = upstream_provider();
+        let verifier = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
+            .build()
+            .map_err(|_| failed)?;
+        let make = |versions: &[&'static rustls::SupportedProtocolVersion]| -> Result<Arc<ClientConfig>, Failed> {
+            let mut config = ClientConfig::builder_with_provider(provider.clone())
+                .with_protocol_versions(versions)
+                .map_err(|_| Failed("set up encrypted connections"))?
+                .with_webpki_verifier(verifier.clone())
+                .with_no_client_auth();
+            config.resumption = Resumption::disabled();
+            config.alpn_protocols = vec![b"http/1.1".to_vec()];
+            Ok(Arc::new(config))
+        };
+        Ok(Self {
+            tls13_only: make(&[&TLS13])?,
+            with_tls12: make(&[&TLS13, &TLS12])?,
+        })
+    }
+
+    /// Completes a verified TLS handshake with `host` over `stream`.
+    ///
+    /// # Errors
+    ///
+    /// When `host` is not a valid server name, certificate verification fails,
+    /// or the server only speaks TLS 1.2 while `allow_tls12` is `false`.
+    pub fn connect(&self, host: &str, stream: Timed, allow_tls12: bool) -> io::Result<ToUpstream> {
+        let name = ServerName::try_from(host.to_owned()).map_err(other)?;
+        let config = if allow_tls12 {
+            &self.with_tls12
+        } else {
+            &self.tls13_only
+        };
+        let conn = ClientConnection::new(config.clone(), name).map_err(other)?;
+        let mut tls = StreamOwned::new(conn, stream);
+        while tls.conn.is_handshaking() {
+            tls.conn.complete_io(&mut tls.sock)?;
+        }
+        Ok(tls)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -655,5 +752,112 @@ mod tests {
         assert!(Link::accept(&identity(1), Timed::new(stream, until), |_| true).is_err());
         assert!(began.elapsed() < Duration::from_secs(2));
         feeds.join().unwrap();
+    }
+
+    #[test]
+    fn upstream_enforces_tls13_by_default_and_allows_tls12_only_when_permitted() {
+        use crate::certificate::{authority, signed_by};
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let ca = authority("api.example", now).unwrap();
+        let leaf = signed_by(&ca, "api.example", now).unwrap();
+        let chain: Vec<CertificateDer<'_>> = CertificateDer::pem_slice_iter(leaf.certificate.as_bytes())
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let key = PrivateKeyDer::from_pem_slice(leaf.key.as_bytes()).unwrap();
+        let server_cfg = |versions: &[&'static rustls::SupportedProtocolVersion]| {
+            Arc::new(
+                ServerConfig::builder_with_provider(Arc::new(with_aws_lc::default_provider()))
+                    .with_protocol_versions(versions)
+                    .unwrap()
+                    .with_no_client_auth()
+                    .with_single_cert(chain.clone(), key.clone_key())
+                    .unwrap(),
+            )
+        };
+        let run_server = |cfg: Arc<ServerConfig>| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let handle = thread::spawn(move || {
+                let (sock, _) = listener.accept().unwrap();
+                let mut tls = StreamOwned::new(
+                    ServerConnection::new(cfg).unwrap(),
+                    Timed::new(sock, Instant::now() + Duration::from_secs(5)),
+                );
+                let mut buf = [0u8; 4];
+                if tls.read_exact(&mut buf).is_ok() {
+                    let _ = tls.write_all(b"pong");
+                    let _ = tls.flush();
+                }
+            });
+            (addr, handle)
+        };
+
+        let upstream = Upstream::from_ca_pem(ca.certificate.as_bytes()).unwrap();
+
+        // TLS 1.3 server works with allow_tls12 = false
+        let (addr, h) = run_server(server_cfg(&[&TLS13]));
+        let sock = TcpStream::connect(addr).unwrap();
+        let mut client = upstream
+            .connect(
+                "api.example",
+                Timed::new(sock, Instant::now() + Duration::from_secs(5)),
+                false,
+            )
+            .unwrap();
+        client.write_all(b"ping").unwrap();
+        client.flush().unwrap();
+        let mut back = [0u8; 4];
+        client.read_exact(&mut back).unwrap();
+        assert_eq!(&back, b"pong");
+        h.join().unwrap();
+
+        // Wrong hostname is rejected
+        let (addr, h) = run_server(server_cfg(&[&TLS13]));
+        let sock = TcpStream::connect(addr).unwrap();
+        assert!(
+            upstream
+                .connect(
+                    "other.example",
+                    Timed::new(sock, Instant::now() + Duration::from_secs(5)),
+                    false
+                )
+                .is_err()
+        );
+        h.join().unwrap();
+
+        // TLS 1.2-only server is refused when allow_tls12 = false
+        let (addr, h) = run_server(server_cfg(&[&TLS12]));
+        let sock = TcpStream::connect(addr).unwrap();
+        assert!(
+            upstream
+                .connect(
+                    "api.example",
+                    Timed::new(sock, Instant::now() + Duration::from_secs(5)),
+                    false
+                )
+                .is_err()
+        );
+        h.join().unwrap();
+
+        // TLS 1.2-only server succeeds when allow_tls12 = true
+        let (addr, h) = run_server(server_cfg(&[&TLS12]));
+        let sock = TcpStream::connect(addr).unwrap();
+        let mut client = upstream
+            .connect(
+                "api.example",
+                Timed::new(sock, Instant::now() + Duration::from_secs(5)),
+                true,
+            )
+            .unwrap();
+        client.write_all(b"ping").unwrap();
+        client.flush().unwrap();
+        let mut back = [0u8; 4];
+        client.read_exact(&mut back).unwrap();
+        assert_eq!(&back, b"pong");
+        h.join().unwrap();
     }
 }

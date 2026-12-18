@@ -24,7 +24,7 @@ libc = "0.2"
 # only crates/crypto may name this one (scripts/check-libraries)
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
 # the same: TLS, with aws-lc doing its cryptography
-rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

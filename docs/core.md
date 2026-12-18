@@ -53,7 +53,7 @@ Built in, and off until the owner turns it on:
 |---|---|---|
 | `pipeos-web` | core, rebuild | The dashboard (`pipeos-dashboard`). The same program answers for `NAME.local`, and for `pipeos.local` while this box holds it, and speaks to the other boxes (`docs/cluster.md`): where the pages are not served, the name must not lead. It says the name, the address and "who is there?" to the network, and nothing else (#528). |
 | `pipeos-identity` | core, carry | The box's permanent id from its hardware. |
-| `pipeos-firewall`, `pipeos-net` | core, carry | Every wired port asks for an address by itself. Only the local network gets in, only to services that are on, and IPv4 only. If the rules cannot be loaded the box stays off the network (#528). |
+| `pipeos-firewall`, `pipeos-net` | core, carry | Every wired port asks for an address by itself. Only the local network gets in, only to services that are on, and IPv4 only. If the rules cannot be loaded the box stays off the network (#528). Outbound `chain output` drops all direct traffic from job UIDs (`10000..=59999`) and the assistant (`801`), permitting only loopback TCP to `pipeosd`'s per-run egress proxy (`127.0.0.1:38000-38099`) when allowed sites are configured (#571). |
 | `pipeos-look` | core, new | Once a day, fetches the signed version list from GitHub. Installs nothing (#456). |
 | `pipeos-clock` | core, new | Sets the clock from a public time server and keeps it right. `pipeosd` sets it when the Owner asks, and says when it cannot be right (#525). |
 | `pipeos-vault` | core, carry and change | Sealed to the TPM, not to values read from the hardware (#439). |
@@ -377,10 +377,7 @@ Sam, by answering questions.
    results only. What is deleted stays in a bin for 30 days, and is emptied
    early, oldest first, if space runs short (#521).
 5. **Two spending limits**, one for each month and one for each day (#519).
-6. **What the assistant may reach on the internet is not limited** (#387).
-   So it is given only the files of the job it is building, never a secret's
-   value, and the page of what leaves the box says what a tricked assistant
-   could do (#397).
+6. **Capability-scoped egress & domain-bound secrets (#387, #397, #571).** Jobs have zero outbound network access by default, enforced by `firewall.nft` (`chain output`). An Owner may allow specific sites per job through `pipeosd`'s per-run egress proxy (`CONNECT` with private-IP SSRF filtering and TLS 1.3 `ServerHello` enforcement, plus `PIPEOS_GATEWAY` for injecting AES-256-GCM vault secrets bound to a single host via AAD without ever exposing raw secrets to the job). Reaching RFC1918 local-network addresses (`allow_lan`) or falling back to TLS 1.2 (`allow_tls12`) is off by default and requires explicit Owner approval recorded in `results/decisions`. Per-run egress summaries (`results/meta/`) are shown to Reviewers before approval and aggregated on `/leaving` ("What leaves this box").
 7. **A new box sends two things**: is there a newer version, and what time
    is it (#397, #525).
 8. **A failed backup changes the first screen at once** (#243, #394). Jobs

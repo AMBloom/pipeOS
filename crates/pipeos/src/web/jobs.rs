@@ -6,7 +6,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use door::{Account, Decided, Decision, Job, Request, Response, Role, When};
+use door::{
+    Account, DEFAULT_EGRESS_MAX_BYTES, Decided, Decision, EgressSummary, Job, Request, Response, Role, SecretInfo, When,
+};
 
 use super::Web;
 use super::html::{esc, field, group, icon, page_link, problem, row};
@@ -48,8 +50,16 @@ struct Left {
     files: Vec<String>,
 }
 
+struct JobDraft<'a> {
+    job: Option<&'a Job>,
+    name: &'a str,
+    script: &'a str,
+    when: Option<&'a When>,
+    secrets: &'a [SecretInfo],
+}
+
 impl Web {
-    fn the_jobs(&self) -> Result<(Vec<Job>, PathBuf), String> {
+    pub(super) fn the_jobs(&self) -> Result<(Vec<Job>, PathBuf), String> {
         match self.ask(&Request::Jobs {})? {
             Response::Jobs { jobs, results } => Ok((jobs, results.into())),
             _ => Err(NOT_AN_ANSWER.into()),
@@ -87,8 +97,16 @@ impl Web {
 
     /// One job to look at and change, or a new one.
     pub(super) fn one_job(&self, who: &Account, name: &str, why: &str) -> Result<Answer, String> {
+        let secrets = self.the_secrets()?;
         if name.is_empty() {
-            return Ok(self.job_form(who, None, "", EXAMPLE, None, why));
+            let draft = JobDraft {
+                job: None,
+                name: "",
+                script: EXAMPLE,
+                when: None,
+                secrets: &secrets,
+            };
+            return Ok(self.job_form(who, &draft, why));
         }
         let (jobs, _) = self.the_jobs()?;
         let Some(job) = jobs.into_iter().find(|job| job.name == name) else {
@@ -98,18 +116,18 @@ impl Web {
             Response::Script { script } => script,
             _ => return Err(NOT_AN_ANSWER.into()),
         };
-        Ok(self.job_form(who, Some(&job), name, &script, job.when.as_ref(), why))
+        let draft = JobDraft {
+            job: Some(&job),
+            name,
+            script: &script,
+            when: job.when.as_ref(),
+            secrets: &secrets,
+        };
+        Ok(self.job_form(who, &draft, why))
     }
 
-    fn job_form(
-        &self,
-        who: &Account,
-        job: Option<&Job>,
-        name: &str,
-        script: &str,
-        when: Option<&When>,
-        why: &str,
-    ) -> Answer {
+    fn job_form(&self, who: &Account, draft: &JobDraft<'_>, why: &str) -> Answer {
+        let (job, name, script, when, known_secrets) = (draft.job, draft.name, draft.script, draft.when, draft.secrets);
         let fixed = if job.is_some() { "readonly" } else { "autofocus" };
         let more = format!(r#"autocapitalize="none" spellcheck="false" maxlength="63" {fixed}"#);
         let mut what = field("Name", "job", "text", name, &more);
@@ -140,6 +158,29 @@ impl Web {
                 zone,
                 r#"spellcheck="false" maxlength="64""#,
             );
+        let egress = job.map(|j| &j.egress);
+        let hosts_text = egress.map_or(String::new(), |e| e.hosts.join("\n"));
+        let max_mb = egress.and_then(|e| e.max_bytes).unwrap_or(DEFAULT_EGRESS_MAX_BYTES) / (1024 * 1024);
+        let mut network = format!(
+            r#"<li><label class="entry"><span>Allowed sites (one per line)</span><textarea name="hosts" rows="4" spellcheck="false" autocapitalize="none" placeholder="api.anthropic.com">{}{}</textarea></label></li>"#,
+            "\n",
+            esc(&hosts_text)
+        ) + &field(
+            "Data limit per run (MB)",
+            "max_mb",
+            "number",
+            &max_mb.max(1).to_string(),
+            r#"min="1" max="500""#,
+        );
+        for secret in known_secrets {
+            let checked = egress.is_some_and(|e| e.secrets.iter().any(|s| s == &secret.name));
+            let on = if checked { " checked" } else { "" };
+            let sname = esc(&secret.name);
+            let shost = esc(&secret.host);
+            network += &format!(
+                r#"<li><label class="row"><span class="text"><b>Use secret {sname}</b><small>Sent only to {shost}</small></span><input type="checkbox" name="secret_{sname}"{on}></label></li>"#
+            );
+        }
         // the page puts this device's own zone in a new one
         let new = if when.is_none() { " data-zone" } else { "" };
         if job.is_none() {
@@ -147,7 +188,7 @@ impl Web {
         }
         let mut body = problem(why)
             + &format!(
-                r#"<form method="post" action="/jobs/save" class="form"{new}>{}{}{}<div class="go"><button class="btn main pill">Save</button></div></form>"#,
+                r#"<form method="post" action="/jobs/save" class="form"{new}>{}{}{}{}<div class="go"><button class="btn main pill">Save</button></div></form>"#,
                 group(
                     "What it runs",
                     &what,
@@ -155,6 +196,11 @@ impl Web {
                 ),
                 group("Days", &days, "With no day ticked it runs only when you press Run now."),
                 group("At", &times, "It stays the same local time when the clocks change."),
+                group(
+                    "Network",
+                    &network,
+                    "Empty means this job cannot reach the network. Secrets are injected by the box and never given to the job."
+                ),
             );
         if let Some(job) = job {
             body += &about(job);
@@ -163,6 +209,7 @@ impl Web {
     }
 
     pub(super) fn save_job(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
+        let known_secrets = self.the_secrets()?;
         let job = asked.typed("job").trim().to_lowercase();
         let script = asked.typed("script");
         let days: Vec<u8> = (0..7)
@@ -178,24 +225,88 @@ impl Web {
                 minute,
                 zone: asked.typed("zone").trim().into(),
             }),
-            None => return Ok(self.job_form(who, None, &job, script, None, "that is not a time of day")),
+            None => {
+                let draft = JobDraft {
+                    job: None,
+                    name: &job,
+                    script,
+                    when: None,
+                    secrets: &known_secrets,
+                };
+                return Ok(self.job_form(who, &draft, "that is not a time of day"));
+            }
+        };
+        let hosts: Vec<String> = asked
+            .typed("hosts")
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        let secrets: Vec<String> = known_secrets
+            .iter()
+            .filter(|s| !asked.typed(&format!("secret_{}", s.name)).is_empty())
+            .map(|s| s.name.clone())
+            .collect();
+        let max_bytes = match asked.typed("max_mb").trim() {
+            "" => None,
+            raw => match raw.parse::<u64>() {
+                Ok(mb) if (1..=500).contains(&mb) => Some(mb * 1024 * 1024),
+                _ => {
+                    let draft = JobDraft {
+                        job: None,
+                        name: &job,
+                        script,
+                        when: when.as_ref(),
+                        secrets: &known_secrets,
+                    };
+                    return Ok(self.job_form(who, &draft, "the data limit must be between 1 and 500 MB"));
+                }
+            },
         };
         // a new job must not take the place of one with its name
         if !asked.typed("new").is_empty() && self.the_jobs()?.0.iter().any(|one| one.name == job) {
             let why = format!("there is a job {job} already");
-            return Ok(self.job_form(who, None, &job, script, when.as_ref(), &why));
+            let draft = JobDraft {
+                job: None,
+                name: &job,
+                script,
+                when: when.as_ref(),
+                secrets: &known_secrets,
+            };
+            return Ok(self.job_form(who, &draft, &why));
         }
         let save = Request::SetJob {
             job: job.clone(),
             script: script.into(),
         };
         if let Err(why) = self.ask(&save) {
-            return Ok(self.job_form(who, None, &job, script, when.as_ref(), &why));
+            let draft = JobDraft {
+                job: None,
+                name: &job,
+                script,
+                when: when.as_ref(),
+                secrets: &known_secrets,
+            };
+            return Ok(self.job_form(who, &draft, &why));
         }
         let schedule = Request::SetSchedule { job: job.clone(), when };
-        match self.ask(&schedule) {
+        if let Err(why) = self.ask(&schedule) {
+            return self.one_job(who, &job, &format!("the script was saved, but not when it runs: {why}"));
+        }
+        let egress = Request::SetEgress {
+            job: job.clone(),
+            hosts,
+            secrets,
+            max_bytes,
+        };
+        match self.ask(&egress) {
             Ok(_) => Ok(Answer::go_to(&format!("/jobs/one?job={job}"))),
-            Err(why) => self.one_job(who, &job, &format!("the script was saved, but not when it runs: {why}")),
+            Err(why) => self.one_job(
+                who,
+                &job,
+                &format!("the script was saved, but its network settings were not: {why}"),
+            ),
         }
     }
 
@@ -224,7 +335,33 @@ impl Web {
         };
         match self.ask(&trust) {
             Ok(_) => Ok(Answer::go_to(&format!("/jobs/one?job={job}"))),
-            Err(why) => self.jobs(who, &why),
+            Err(why) => self.one_job(who, job, &why),
+        }
+    }
+
+    pub(super) fn lan_job(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
+        let job = asked.typed("job");
+        let req = Request::SetJobLan {
+            job: job.into(),
+            allow_lan: asked.typed("allow_lan") == "yes",
+            by: who.name.clone(),
+        };
+        match self.ask(&req) {
+            Ok(_) => Ok(Answer::go_to(&format!("/jobs/one?job={job}"))),
+            Err(why) => self.one_job(who, job, &why),
+        }
+    }
+
+    pub(super) fn tls12_job(&self, who: &Account, asked: &Asked) -> Result<Answer, String> {
+        let job = asked.typed("job");
+        let req = Request::SetJobTls12 {
+            job: job.into(),
+            allow_tls12: asked.typed("allow_tls12") == "yes",
+            by: who.name.clone(),
+        };
+        match self.ask(&req) {
+            Ok(_) => Ok(Answer::go_to(&format!("/jobs/one?job={job}"))),
+            Err(why) => self.one_job(who, job, &why),
         }
     }
 
@@ -243,7 +380,7 @@ impl Web {
         if who.role != Role::Viewer {
             let waiting = left(&folder.join("held"));
             for one in &waiting {
-                body += &waits(one);
+                body += &waits(&folder, one);
             }
             if waiting.is_empty() {
                 body += &group(
@@ -260,7 +397,8 @@ impl Web {
                 Some((by, when)) => format!("Approved by {by}, {}", moment(when)),
                 None => "Published by itself: an Owner trusts this job".into(),
             };
-            body += &group(&title(one), &files(one, "/results/file"), &by);
+            let rows = files(one, "/results/file") + &egress_rows(&folder, one);
+            body += &group(&title(one), &rows, &by);
         }
         if published.is_empty() {
             body += &group("Published", &row(&icon("file", ""), "Nothing yet", "", ""), "");
@@ -377,6 +515,42 @@ fn about(job: &Job) -> String {
         ("What it leaves waits for somebody to approve it", "yes", "Trust it")
     };
     let trusted = format!(r#"<input type="hidden" name="trusted" value="{turn}">"#);
+    let (lan_text, lan_turn, lan_button, lan_sure) = if job.egress.allow_lan {
+        (
+            "Allowed: local-network addresses may be reached",
+            "no",
+            "Block local network",
+            String::new(),
+        )
+    } else {
+        (
+            "Blocked: only public sites may be reached",
+            "yes",
+            "Allow local network",
+            format!(
+                r#" data-sure="Allow local network for {name}?" data-lost="This job will be able to reach allowed addresses on your office network.""#
+            ),
+        )
+    };
+    let lan_hidden = format!(r#"<input type="hidden" name="allow_lan" value="{lan_turn}">"#);
+    let (tls_text, tls_turn, tls_button, tls_sure) = if job.egress.allow_tls12 {
+        (
+            "TLS 1.2 fallback is allowed for older sites",
+            "no",
+            "Require TLS 1.3",
+            String::new(),
+        )
+    } else {
+        (
+            "TLS 1.3 required",
+            "yes",
+            "Allow TLS 1.2",
+            format!(
+                r#" data-sure="Allow TLS 1.2 for {name}?" data-lost="This job will accept older TLS 1.2 encryption without post-quantum key exchange.""#
+            ),
+        )
+    };
+    let tls_hidden = format!(r#"<input type="hidden" name="allow_tls12" value="{tls_turn}">"#);
     let remove = format!(
         r#" data-sure="Remove {name}?" data-lost="Its script, its files and what waits for approval are erased. What it published stays.""#
     );
@@ -389,6 +563,18 @@ fn about(job: &Job) -> String {
                     "Approval",
                     is,
                     &press("/jobs/trust", "", &trusted, button),
+                )
+                + &row(
+                    &icon("world", ""),
+                    "Local network",
+                    lan_text,
+                    &press("/jobs/lan", &lan_sure, &lan_hidden, lan_button),
+                )
+                + &row(
+                    &icon("key", ""),
+                    "Older encryption",
+                    tls_text,
+                    &press("/jobs/tls12", &tls_sure, &tls_hidden, tls_button),
                 )
                 + &row(
                     &icon("no", ""),
@@ -412,19 +598,58 @@ fn files(one: &Left, at: &str) -> String {
     links.collect()
 }
 
-fn waits(one: &Left) -> String {
+fn waits(folder: &Path, one: &Left) -> String {
     let hidden = format!(
         r#"<input type="hidden" name="job" value="{}"><input type="hidden" name="run" value="{}">"#,
         esc(&one.job),
         one.run
     );
-    group(
-        &format!("{} waits for approval", title(one)),
-        &files(one, "/results/waiting"),
-        "",
-    ) + &format!(
-        r#"<div class="answers"><form method="post" action="/results/reject" data-sure="Reject this result?" data-lost="Its files are erased.">{hidden}<button class="btn">Reject</button></form><form method="post" action="/results/approve">{hidden}<button class="btn main">Approve</button></form></div>"#
-    )
+    let rows = files(one, "/results/waiting") + &egress_rows(folder, one);
+    group(&format!("{} waits for approval", title(one)), &rows, "")
+        + &format!(
+            r#"<div class="answers"><form method="post" action="/results/reject" data-sure="Reject this result?" data-lost="Its files are erased.">{hidden}<button class="btn">Reject</button></form><form method="post" action="/results/approve">{hidden}<button class="btn main">Approve</button></form></div>"#
+        )
+}
+
+fn egress_rows(folder: &Path, one: &Left) -> String {
+    let path = folder.join("meta").join(&one.job).join(format!("{}.json", one.run));
+    let Ok(bytes) = fs::read(path) else {
+        return String::new();
+    };
+    let Ok(summary) = serde_json::from_slice::<EgressSummary>(&bytes) else {
+        return String::new();
+    };
+    let mut out = String::new();
+    if summary.allowed.is_empty() && summary.blocked.is_empty() {
+        out += &row(&icon("world", ""), "Network", "None", "");
+        return out;
+    }
+    if !summary.allowed.is_empty() {
+        let sites: Vec<String> = summary
+            .allowed
+            .iter()
+            .map(|h| {
+                format!(
+                    "{} ({} req, {} B out, {} B in)",
+                    h.host, h.requests, h.bytes_sent, h.bytes_received
+                )
+            })
+            .collect();
+        let mut detail = sites.join(", ");
+        if !summary.secrets_used.is_empty() {
+            detail += &format!(" · Secrets used: {}", summary.secrets_used.join(", "));
+        }
+        out += &row(&icon("world", ""), "Network sent", &detail, "");
+    }
+    if !summary.blocked.is_empty() {
+        out += &row(
+            &icon("no", "bad"),
+            "Blocked network attempts",
+            &summary.blocked.join(", "),
+            "",
+        );
+    }
+    out
 }
 
 /// The runs in a folder, the latest first. What has a name that `pipeosd`
