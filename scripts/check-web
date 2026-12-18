@@ -135,7 +135,18 @@ post sam /sign-in -d 'name=Sam&password=another+good+one' >/dev/null
 [ "$a" != missing ] && grep -qi '^set-cookie: __Host-.*Secure; HttpOnly; SameSite=Strict' "$t/head" && r=ok || r=no
 row "every page has the strict headers, and the cookie is for this address alone" "$r"
 
-again; i=0; last=''
+# a right password first: the name starts with no wrong ones
+again; i=0; post first /sign-in -d 'name=Sam&password=another+good+one' >/dev/null
+while [ "$i" -lt 6 ]; do post none /sign-in -d 'name=Sam&password=wrong' >/dev/null; i=$((i + 1)); done
+# the sixth made the name wait 2 seconds; the seventh, after them, 4
+sleep 2; post none /sign-in -d 'name=Sam&password=wrong' >/dev/null
+post none /sign-in -d 'name=Sam&password=another+good+one' >/dev/null
+grep -q 'many wrong passwords: try again in [1-4] seconds' "$t/page" && r=ok || { r=no; sed 's/<[^>]*>/ /g' "$t/page" | tr -s ' \n' ' ' | cut -c1-300; }
+# whoever guesses does not keep the person out, who is at another address
+[ "$(post other /sign-in --interface 127.0.0.2 -d 'name=Sam&password=another+good+one')" = 303 ] || r=no
+row "after many wrong passwords from one address the right one waits there too, and not at another address" "$r"
+
+i=0; last=''
 while [ "$i" -lt 11 ]; do last=$(post none /sign-in -d 'name=Sam&password=wrong'); i=$((i + 1)); done
 [ "$last" = 429 ] && r=ok || { r=no; echo "$last"; }
 row "someone not signed in has ten tries at a password in a minute" "$r"

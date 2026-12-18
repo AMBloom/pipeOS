@@ -270,7 +270,10 @@ impl Web {
             return;
         };
         let answer = match Asked::read(&mut stream) {
-            Ok(asked) => self.answer(&asked, from),
+            Ok(mut asked) => {
+                asked.from = Some(from);
+                self.answer(&asked, from)
+            }
             Err(Some(status)) => pages::sorry(status, "The browser sent something this box does not read."),
             Err(None) => return,
         };

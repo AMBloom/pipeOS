@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
+use std::net::IpAddr;
 
 /// The longest request line and headers together.
 const LONGEST_HEAD: usize = 16 * 1024;
@@ -20,6 +21,8 @@ pub struct Asked {
     /// What was typed, by the name of its field; for a GET, what follows the
     /// question mark.
     pub form: BTreeMap<String, String>,
+    /// The address it came from, once whoever read it has said.
+    pub from: Option<IpAddr>,
 }
 
 /// Why a request was not read: the status to answer with, or nothing if the
@@ -87,6 +90,7 @@ impl Asked {
         }
         let (path, after) = target.split_once('?').unwrap_or((target, ""));
         Some(Asked {
+            from: None,
             method: method.into(),
             path: path.into(),
             headers,

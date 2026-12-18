@@ -407,6 +407,10 @@ pub enum Request {
         name: String,
         /// The password typed.
         password: Secret,
+        /// The address it was typed at, when there is one: wrong passwords
+        /// are counted for it.
+        #[serde(default)]
+        from: Option<std::net::IpAddr>,
     },
     /// Give an Owner a new password, for the recovery code.
     Recover {

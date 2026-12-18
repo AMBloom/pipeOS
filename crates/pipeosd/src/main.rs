@@ -498,8 +498,8 @@ fn about_accounts(request: &Request, settings: &Settings) -> Result<Response, St
             let code = accounts.new_recovery_code()?;
             return Ok(Response::RecoveryCode { code });
         }
-        Request::SignIn { name, password } => {
-            let account = accounts.sign_in(name, password)?;
+        Request::SignIn { name, password, from } => {
+            let account = accounts.sign_in(name, password, *from)?;
             return Ok(Response::SignedIn { account });
         }
         Request::Recover { code, name, password } => accounts.recover(code, name, password)?,
