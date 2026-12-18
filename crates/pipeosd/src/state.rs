@@ -135,6 +135,11 @@ impl State {
         State { dir: dir.into() }
     }
 
+    /// Where it is kept: what tells one box's state from another's.
+    pub fn place(&self) -> &Path {
+        &self.dir
+    }
+
     /// Reads a part: `None` if it has never been saved.
     pub fn read(&self, part: &Part) -> Result<Option<Value>, StateError> {
         let text = match fs::read(self.dir.join(part.name)) {

@@ -287,6 +287,7 @@ impl Web {
         let request = Request::SignIn {
             name: asked.typed("name").into(),
             password: secret(asked, "password"),
+            from: asked.from,
         };
         match self.ask_with_password(&request) {
             Ok(Response::SignedIn { account }) => Ok(self.signed_in(&account, Answer::go_to("/"))),
@@ -402,10 +403,12 @@ impl Web {
         let check = Request::SignIn {
             name: who.name.clone(),
             password: secret(asked, "now"),
+            from: asked.from,
         };
         match self.ask_with_password(&check) {
             Ok(_) => {}
             Err(None) => return too_many(),
+            Err(Some(why)) if why.contains("try again in") => return self.me(who, &why),
             Err(Some(_)) => return self.me(who, "that is not your password now"),
         }
         let change = Request::SetPassword {

@@ -9,7 +9,11 @@
 //! An unclaimed box has no account. The first one made is its Owner, and with
 //! it comes the recovery code, which is shown that once.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use crypto::password;
 use door::{Account, AccountCopy, Role, Secret};
@@ -119,6 +123,130 @@ fn is(kept: &str, given: &str) -> bool {
     password::matches(kept, given)
 }
 
+/// How many wrong passwords in a row one address may give for a name
+/// before its next try has to wait.
+const FREE: u32 = 5;
+
+/// The longest wait for one address at one name.
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
+/// How many wrong passwords in a row a name may have from everywhere before
+/// every try at it waits, and for how long: a short time and never more.
+/// With a long wait here, whoever goes on guessing at a name would keep its
+/// person out.
+const FREE_FOR_A_NAME: u32 = 100;
+const WAIT_FOR_A_NAME: Duration = Duration::from_secs(2);
+
+/// How many counts are remembered. When there are more, the one whose wait
+/// ended longest ago is forgotten.
+const MOST_GUESSED: usize = 1024;
+
+/// Whose wrong passwords are counted: the state they are for, the name as
+/// it is looked up, and the address they came from, or nothing for the name
+/// whatever the address.
+type Guessed = (PathBuf, String, Option<String>);
+
+/// The wrong passwords in a row, and until when the next try waits.
+///
+/// They are counted for an address at a name: 2 seconds after the sixth,
+/// twice that after each more, up to [`LONGEST_WAIT`]. Somebody guessing at
+/// a name does not slow its person down, who is at another address. For the
+/// name alone there is a short wait after many more, for guesses that come
+/// from many addresses. A name nobody has counts like any other, so that a
+/// wait does not say which names there are. All of it is in memory: a
+/// restart of this program, which needs root, forgets it.
+#[derive(Debug, Default)]
+struct Guesses {
+    wrong: BTreeMap<Guessed, (u32, Instant)>,
+    /// The addresses whose password for a name is being looked at now: a
+    /// second one at the same time is not, or several would pass before the
+    /// first is counted.
+    looking: BTreeSet<Guessed>,
+}
+
+static GUESSES: Mutex<Guesses> = Mutex::new(Guesses {
+    wrong: BTreeMap::new(),
+    looking: BTreeSet::new(),
+});
+
+impl Guesses {
+    fn wait(&self, whose: &Guessed, now: Instant) -> Option<Duration> {
+        let (_, until) = self.wrong.get(whose)?;
+        Some(until.saturating_duration_since(now)).filter(|left| !left.is_zero())
+    }
+
+    /// Whether a password from this address for this name is looked at now,
+    /// or how long it still has to wait: no time, when it is only that
+    /// another from there is being looked at.
+    fn begin(&mut self, from: &Guessed, name: &Guessed, now: Instant) -> Result<(), Duration> {
+        if self.looking.contains(from) {
+            return Err(Duration::ZERO);
+        }
+        match self.wait(from, now).or_else(|| self.wait(name, now)) {
+            Some(left) => Err(left),
+            None => {
+                self.looking.insert(from.clone());
+                Ok(())
+            }
+        }
+    }
+
+    /// It was looked at. `right` is nothing when that could not be said.
+    fn end(&mut self, from: Guessed, name: Guessed, right: Option<bool>, now: Instant) {
+        self.looking.remove(&from);
+        match right {
+            Some(true) => {
+                self.wrong.remove(&from);
+                self.wrong.remove(&name);
+            }
+            Some(false) => {
+                self.count(from, FREE, LONGEST_WAIT, now);
+                self.count(name, FREE_FOR_A_NAME, WAIT_FOR_A_NAME, now);
+            }
+            None => {}
+        }
+    }
+
+    fn count(&mut self, whose: Guessed, free: u32, longest: Duration, now: Instant) {
+        // When one is forgotten to make room, the new one begins with its
+        // free tries used up: or filling the room with made-up names would
+        // give every name its free tries back.
+        let mut begins = 0;
+        if self.wrong.len() >= MOST_GUESSED
+            && !self.wrong.contains_key(&whose)
+            && let Some(oldest) = self
+                .wrong
+                .iter()
+                .min_by_key(|(_, (_, until))| *until)
+                .map(|(whose, _)| whose.clone())
+        {
+            self.wrong.remove(&oldest);
+            begins = free;
+        }
+        let (wrong, until) = self.wrong.entry(whose).or_insert((begins, now));
+        *wrong += 1;
+        let wait = match wrong.saturating_sub(free) {
+            0 => Duration::ZERO,
+            more => Duration::from_secs(1 << more.min(6)).min(longest),
+        };
+        *until = now + wait;
+    }
+
+    /// The name has a new password: whoever was made to wait at it is not.
+    fn forget(&mut self, place: &Path, name: &str) {
+        self.wrong.retain(|(at, whose, _), _| at != place || whose != name);
+    }
+}
+
+fn guesses() -> std::sync::MutexGuard<'static, Guesses> {
+    GUESSES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A name as [`Saved::find`] looks it up, and no longer than a name can be.
+fn as_looked_up(name: &str) -> String {
+    name.trim().to_lowercase().chars().take(LONGEST).collect()
+}
+
 /// Everything that is said about accounts: who has one, each time the
 /// recovery code was used, and whether somebody has the code on paper.
 pub type Listed = (Vec<Account>, Vec<u64>, bool);
@@ -169,7 +297,33 @@ impl Accounts {
 
     /// The account a name and a password belong to. A wrong name and a wrong
     /// password get the same answer, and it takes as long.
-    pub fn sign_in(&self, name: &str, password: &Secret) -> Result<Account, String> {
+    ///
+    /// An address that has given many wrong passwords for a name waits
+    /// before its next is looked at ([`Guesses`]); a try in that time is
+    /// not looked at at all. `from` is the address of whoever typed it.
+    pub fn sign_in(&self, name: &str, password: &Secret, from: Option<IpAddr>) -> Result<Account, String> {
+        let whose = |from| (self.0.place().to_path_buf(), as_looked_up(name), from);
+        // without an address, all who have none count as one
+        let (from, name_alone) = (
+            whose(Some(from.map_or_else(String::new, |from| from.to_string()))),
+            whose(None),
+        );
+        if let Err(left) = guesses().begin(&from, &name_alone, Instant::now()) {
+            if left.is_zero() {
+                return Err("a password from here is being looked at: try again in a moment".into());
+            }
+            return Err(format!(
+                "that name has had many wrong passwords: try again in {} seconds",
+                left.as_secs() + 1
+            ));
+        }
+        let found = self.name_and_password(name, password);
+        let right = found.as_ref().ok().map(Option::is_some);
+        guesses().end(from, name_alone, right, Instant::now());
+        found?.ok_or_else(|| "that name and password do not belong together".into())
+    }
+
+    fn name_and_password(&self, name: &str, password: &Secret) -> Result<Option<Account>, String> {
         let mut saved = self.read()?;
         let nobody = saved.recovery.clone();
         let (kept, account) = match saved.find(name) {
@@ -183,9 +337,7 @@ impl Accounts {
             Ok(now) if now.password == kept => account,
             _ => None,
         };
-        account
-            .filter(|_| right)
-            .ok_or_else(|| "that name and password do not belong together".into())
+        Ok(account.filter(|_| right))
     }
 
     /// Gives an Owner a new password, for the recovery code. It is written
@@ -203,7 +355,9 @@ impl Accounts {
             account.password = kept;
             saved.recovered.push(clock::now());
             saved.changed(name)
-        })
+        })?;
+        guesses().forget(self.0.place(), &as_looked_up(name));
+        Ok(())
     }
 
     /// Makes a new recovery code. The old one is worth nothing from then on.
@@ -260,7 +414,9 @@ impl Accounts {
         self.change(|saved| {
             saved.find(name)?.password = kept;
             saved.changed(name)
-        })
+        })?;
+        guesses().forget(self.0.place(), &as_looked_up(name));
+        Ok(())
     }
 
     /// An account as another box is to have it.
@@ -529,10 +685,73 @@ mod tests {
         );
         accounts.first_owner("Sam", &secret(GOOD)).unwrap();
         assert!(accounts.first_owner("Eve", &secret(GOOD)).is_err());
-        assert_eq!(accounts.sign_in(" sam ", &secret(GOOD)).unwrap().role, Role::Owner);
-        let wrong = accounts.sign_in("Sam", &secret("four ordinary word")).unwrap_err();
-        assert_eq!(accounts.sign_in("Eve", &secret(GOOD)).unwrap_err(), wrong);
+        assert_eq!(
+            accounts.sign_in(" sam ", &secret(GOOD), None).unwrap().role,
+            Role::Owner
+        );
+        let wrong = accounts
+            .sign_in("Sam", &secret("four ordinary word"), None)
+            .unwrap_err();
+        assert_eq!(accounts.sign_in("Eve", &secret(GOOD), None).unwrap_err(), wrong);
         assert!(accounts.add("Ben", Role::Viewer, &secret("Password1234")).is_err());
+    }
+
+    #[test]
+    fn an_address_with_many_wrong_passwords_for_a_name_waits_and_the_name_does_not() {
+        let (mut guesses, start) = (Guesses::default(), Instant::now());
+        let whose = |from: Option<&str>| (PathBuf::from("/a-box"), "sam".to_string(), from.map(String::from));
+        let (eve, sam, name) = (whose(Some("10.0.0.9")), whose(Some("10.0.0.2")), whose(None));
+        let mut waits = Vec::new();
+        for _ in 0..13 {
+            guesses.end(eve.clone(), name.clone(), Some(false), start);
+            waits.push(
+                guesses
+                    .begin(&eve, &name, start)
+                    .map_or_else(|left| left.as_secs(), |()| 0),
+            );
+        }
+        assert_eq!(waits, [0, 0, 0, 0, 0, 2, 4, 8, 16, 32, 60, 60, 60]);
+        // Sam, elsewhere, does not wait; nor does Eve when hers is over
+        guesses.begin(&sam, &name, start).unwrap();
+        guesses.begin(&eve, &name, start + LONGEST_WAIT).unwrap();
+        // one at a time from an address, and the right password ends the count
+        assert!(guesses.begin(&sam, &name, start).is_err());
+        guesses.end(eve.clone(), name.clone(), Some(true), start);
+        guesses.end(eve.clone(), name.clone(), Some(false), start);
+        guesses.begin(&eve, &name, start).unwrap();
+
+        // from very many addresses, the name waits a little, and no longer
+        let mut guesses = Guesses::default();
+        for address in 0..=FREE_FOR_A_NAME {
+            guesses.end(whose(Some(&address.to_string())), name.clone(), Some(false), start);
+        }
+        assert_eq!(guesses.begin(&sam, &name, start), Err(WAIT_FOR_A_NAME));
+
+        // when there is no room, a new count begins with its free tries gone
+        let mut guesses = Guesses::default();
+        for made_up in 0..MOST_GUESSED {
+            let whose = (PathBuf::from("/a-box"), made_up.to_string(), None);
+            guesses.count(whose, FREE, LONGEST_WAIT, start);
+        }
+        guesses.end(eve.clone(), name.clone(), Some(false), start);
+        assert_eq!(guesses.begin(&eve, &name, start), Err(Duration::from_secs(2)));
+
+        // through the door: a right password is not looked at during the wait
+        let accounts = unclaimed("waits");
+        accounts.first_owner("Sam", &secret(GOOD)).unwrap();
+        let eve = Some(IpAddr::from([10, 0, 0, 9]));
+        for _ in 0..6 {
+            accounts.sign_in("Sam", &secret("four ordinary word"), eve).unwrap_err();
+        }
+        assert!(
+            accounts
+                .sign_in("sam ", &secret(GOOD), eve)
+                .unwrap_err()
+                .contains("try again in 2 seconds")
+        );
+        accounts
+            .sign_in("Sam", &secret(GOOD), Some(IpAddr::from([10, 0, 0, 2])))
+            .unwrap();
     }
 
     #[test]
@@ -546,8 +765,8 @@ mod tests {
             "not an Owner"
         );
         accounts.recover(&typed, "Sam", &secret("another good one")).unwrap();
-        assert!(accounts.sign_in("Sam", &secret(GOOD)).is_err());
-        accounts.sign_in("Sam", &secret("another good one")).unwrap();
+        assert!(accounts.sign_in("Sam", &secret(GOOD), None).is_err());
+        accounts.sign_in("Sam", &secret("another good one"), None).unwrap();
         assert_eq!(accounts.list().unwrap().1.len(), 1, "its use is written down");
         accounts.new_recovery_code().unwrap();
         assert!(accounts.recover(&code, "Sam", &secret(GOOD)).is_err());
@@ -639,8 +858,8 @@ mod tests {
         // a box somebody got hold of would be the Owner that stays
         assert!(accounts.take("other", &copy("four words of theirs")).is_err());
         assert!(accounts.drop_copied("other", "Sam").is_err());
-        assert!(accounts.sign_in("Sam", &secret(GOOD)).is_ok());
+        assert!(accounts.sign_in("Sam", &secret(GOOD), None).is_ok());
         accounts.take("first", &copy("four newer words")).unwrap();
-        assert!(accounts.sign_in("Sam", &secret("four newer words")).is_ok());
+        assert!(accounts.sign_in("Sam", &secret("four newer words"), None).is_ok());
     }
 }
